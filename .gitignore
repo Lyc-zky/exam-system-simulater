@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# JavaScript
+node_modules/
+dist/
+coverage/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Local runtime & secrets
+.env
+.env.*
+*.sqlite3
+*.db
+snapshots/
+数据输出/
+
+# Local docs & reference files (not pushed to GitHub)
+.qa/
+资料/
+AGENTS.md
+交接文档.md
+个人任务.*
+成员任务.*
+简化广州中考公办高中录取模拟系统_完成方案_*

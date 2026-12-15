@@ -1,0 +1,33 @@
+# gz-hsee-admission-sim
+
+简化广州中考公办高中录取模拟系统。
+
+## 技术栈
+
+- 后端：Python 3.11+ / FastAPI / SQLAlchemy / SQLite（大规模压测切 PostgreSQL）
+- 前端：Vue 3 / Vite / Element Plus / ECharts
+- 测试：pytest
+- 部署：Docker Compose
+
+## 目录结构
+
+```text
+backend/
+  app/
+    engine/    # 投档规则引擎（纯函数）
+    models/    # 数据模型与迁移
+    api/       # 接口路由
+    services/  # 快照、编排、查询、统计
+    data_io/   # 导入校验、数据生成、导出
+  tests/
+    golden/    # 人工预期黄金用例
+frontend/      # Web 前端（4 核心页）
+data/demo/     # 演示数据集
+docs/          # 设计与测试文档
+```
+
+## 分支规范
+
+- `main`：稳定主分支（仅通过 PR 合并）
+- `dev`：日常集成分支
+- `feat/<模块>`：功能开发分支
