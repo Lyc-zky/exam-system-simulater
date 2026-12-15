@@ -26,6 +26,22 @@ data/demo/     # 演示数据集
 docs/          # 设计与测试文档
 ```
 
+## 快速启动
+
+本地一键启动（默认前端端口 `5173`，后端端口 `8000`）：
+
+```powershell
+.\scripts\start.ps1
+```
+
+Docker Compose 一键部署（前端 `8080`，后端 `8000`）：
+
+```bash
+docker compose up --build -d
+```
+
+详见 [docs/deploy.md](docs/deploy.md) 与 [docs/demo_script.md](docs/demo_script.md)。
+
 ## 分支规范
 
 - `main`：稳定主分支（仅通过 PR 合并）
