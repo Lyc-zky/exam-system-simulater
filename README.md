@@ -1,4 +1,4 @@
-# gz-hsee-admission-sim
+# exam-system-simulater
 
 简化广州中考公办高中录取模拟系统。
 
