@@ -3,7 +3,7 @@
     <div class="page-header">
       <div>
         <h1 class="page-title">投档运行控制台</h1>
-        <p class="page-subtitle">配置控制线与梯度线参数，执行运行前体检、完整/按批投档，实时核验五条系统不变量与一二批结转账本</p>
+        <p class="page-subtitle">配置控制线与梯度线参数，执行运行前体检、完整或按批投档，核验五条系统不变量与结转账本</p>
       </div>
       <div class="toolbar-actions">
         <el-button :loading="validating" @click="handleValidate">
@@ -12,15 +12,28 @@
         </el-button>
         <el-button type="primary" :loading="running" @click="handleRunFull">
           <el-icon><VideoPlay /></el-icon>
-          <span>完整一键运行（第 1–4 批）</span>
+          <span>完整一键运行</span>
         </el-button>
       </div>
     </div>
 
+    <el-alert
+      v-if="loadError"
+      type="error"
+      :title="loadError"
+      show-icon
+      closable
+      @close="loadError = ''"
+    >
+      <template #default>
+        <el-button link type="danger" @click="initPage">重试</el-button>
+      </template>
+    </el-alert>
+
     <!-- 规则参数配置与梯度预览 -->
     <section class="surface-card">
       <div class="section-head">
-        <h2 class="section-title">规则参数与梯度线预览</h2>
+        <h2 class="section-title">规则参数与梯度预览</h2>
         <span class="rule-badge">
           控制线口径：总分 <span class="mono">{{ ruleForm.control_line_op }}</span> 计划控制线（不低于 L）
         </span>
@@ -31,23 +44,62 @@
           <el-form-item label="最低控制线 L">
             <el-input-number v-model="ruleForm.line_min" :min="0" :max="810" />
           </el-form-item>
-          <el-form-item label="第一梯度线 G1">
-            <el-input-number v-model="ruleForm.line_g1" :min="ruleForm.line_min" :max="810" />
+
+          <el-form-item label="第一梯度线 G1 模式">
+            <el-radio-group v-model="ruleForm.g1_mode" size="small">
+              <el-radio-button value="MANUAL">手动输入</el-radio-button>
+              <el-radio-button value="AUTO_TOP10">前 10% 自动</el-radio-button>
+            </el-radio-group>
           </el-form-item>
+
+          <el-form-item label="第一梯度线 G1">
+            <el-input-number
+              v-if="ruleForm.g1_mode === 'MANUAL'"
+              v-model="ruleForm.line_g1"
+              :min="ruleForm.line_min"
+              :max="810"
+            />
+            <div v-else class="auto-g1-box mono">
+              <span>{{ effectiveG1 }}</span>
+              <span class="auto-g1-note">ceil(N × 10%) 同分并入第一档</span>
+            </div>
+          </el-form-item>
+
           <el-form-item label="梯度间隔 Δ">
             <el-input-number v-model="ruleForm.line_delta" :min="10" :max="100" :step="5" />
           </el-form-item>
+
+          <el-form-item label="控制线比较符">
+            <el-select v-model="ruleForm.control_line_op" style="width: 170px">
+              <el-option label=">=（达到，任务书默认）" value=">=" />
+              <el-option label=">（高于，边界验证）" value=">" />
+            </el-select>
+          </el-form-item>
+
           <el-form-item label="按批逐步执行" class="full-span">
-            <div class="step-btns">
-              <el-button
-                v-for="b in [1, 2, 3, 4]"
-                :key="b"
-                size="small"
-                :loading="running"
-                @click="handleRunBatch(b)"
-              >
-                执行第 {{ b }} 批
-              </el-button>
+            <div class="step-controls">
+              <el-steps :active="activeBatchStep" finish-status="success" simple class="batch-steps">
+                <el-step title="第 1 批 自招" />
+                <el-step title="第 2 批 名额分配" />
+                <el-step title="第 3 批 统招" />
+                <el-step title="第 4 批 统招" />
+              </el-steps>
+              <div class="step-btns">
+                <el-button
+                  v-for="b in [1, 2, 3, 4]"
+                  :key="b"
+                  size="small"
+                  :type="b === nextAllowedBatch ? 'primary' : ''"
+                  :disabled="!isBatchAllowed(b)"
+                  :loading="running"
+                  @click="handleRunBatch(b)"
+                >
+                  {{ b === 1 && nextAllowedBatch > 1 ? '重跑第 1 批' : `执行第 ${b} 批` }}
+                </el-button>
+                <span class="step-hint">
+                  {{ nextAllowedBatch <= 4 ? `当前可执行：第 ${nextAllowedBatch} 批${nextAllowedBatch > 1 ? '（或重跑第 1 批）' : ''}` : '四批已全部完成，可重跑第 1 批' }}
+                </span>
+              </div>
             </div>
           </el-form-item>
         </el-form>
@@ -84,142 +136,171 @@
       </div>
     </section>
 
-    <!-- 实时状态、五条不变量与账本 -->
-    <section v-if="activeRun" class="surface-card">
-      <div class="section-head">
-        <div class="run-meta-head">
-          <h2 class="section-title">运行快照 #{{ activeRun.id }}</h2>
-          <el-tag size="small" :type="activeRun.status === 'SUCCESS' ? 'success' : 'danger'">
-            {{ activeRun.status }}
-          </el-tag>
-          <el-tag size="small" type="info">
-            {{ activeRun.mode === 'FULL' ? '完整 1–4 批' : `按批至第 ${activeRun.target_batch} 批` }}
-          </el-tag>
-          <span class="readonly-hint">只读冻结快照</span>
-        </div>
-        <div class="hash-strip mono">
-          <span>data_version: {{ (activeRun.data_version || '').slice(0, 12) }}</span>
-          <span>result_hash: {{ (activeRun.result_hash || '').slice(0, 12) }}</span>
-        </div>
-      </div>
+    <!-- 运行快照、五条不变量与账本 -->
+    <section v-loading="loadingRun" class="surface-card">
+      <el-empty v-if="!activeRun && !loadingRun" description="暂无运行快照，请先执行完整运行或按批运行" />
 
-      <!-- 5 条系统不变量断言 -->
-      <div class="invariants-grid">
-        <div
-          v-for="inv in INVARIANT_LABELS"
-          :key="inv.key"
-          class="inv-card"
-          :class="activeRun.invariants?.[inv.key] ? 'inv-ok' : 'inv-err'"
-        >
-          <div class="inv-top">
-            <el-icon class="inv-icon">
-              <SuccessFilled v-if="activeRun.invariants?.[inv.key]" />
-              <CircleCloseFilled v-else />
-            </el-icon>
-            <span class="inv-title">{{ inv.title }}</span>
+      <template v-else-if="activeRun">
+        <div class="section-head">
+          <div class="run-meta-head">
+            <h2 class="section-title">运行快照 #{{ activeRun.id }}</h2>
+            <el-tag size="small" :type="activeRun.status === 'SUCCESS' ? 'success' : 'danger'">
+              {{ activeRun.status }}
+            </el-tag>
+            <el-tag size="small" type="info">
+              {{ activeRun.mode === 'FULL' ? '完整 1–4 批' : `按批至第 ${activeRun.target_batch} 批` }}
+            </el-tag>
+            <span class="readonly-hint">只读冻结快照</span>
           </div>
-          <p class="inv-desc">{{ inv.desc }}</p>
+          <div class="hash-strip mono">
+            <span>data_version: {{ (activeRun.data_version || '').slice(0, 12) }}</span>
+            <span>result_hash: {{ (activeRun.result_hash || '').slice(0, 12) }}</span>
+          </div>
         </div>
-      </div>
 
-      <!-- 各批计划余额表 -->
-      <div class="ledger-block">
-        <h3 class="sub-title">各批计划余额账本（守恒公式：初始 + 转入 − 转出 = 已录 + 剩余）</h3>
-        <el-table :data="activeRun.plan_states || []" border stripe size="small">
-          <el-table-column label="批次" width="84">
-            <template #default="{ row }">第 {{ row.batch }} 批</template>
+        <!-- 5 条系统不变量断言 -->
+        <div class="invariants-grid">
+          <div
+            v-for="inv in INVARIANT_LABELS"
+            :key="inv.key"
+            class="inv-card"
+            :class="activeRun.invariants?.[inv.key] ? 'inv-ok' : 'inv-err'"
+          >
+            <div class="inv-top">
+              <el-icon class="inv-icon">
+                <SuccessFilled v-if="activeRun.invariants?.[inv.key]" />
+                <CircleCloseFilled v-else />
+              </el-icon>
+              <span class="inv-title">{{ inv.title }}</span>
+            </div>
+            <p class="inv-desc">{{ inv.desc }}</p>
+          </div>
+        </div>
+
+        <!-- 计划余额账本 -->
+        <div class="ledger-block">
+          <div class="sub-head">
+            <h3 class="sub-title">计划余额账本</h3>
+            <span class="sub-note mono">初始 + 转入 − 转出 = 已录 + 剩余</span>
+          </div>
+          <div class="table-wrap" role="region" aria-label="计划余额账本" tabindex="0">
+            <el-table :data="activeRun.plan_states || []" border stripe size="small">
+              <el-table-column label="批次" width="84">
+                <template #default="{ row }">第 {{ row.batch }} 批</template>
+              </el-table-column>
+              <el-table-column prop="school_name" label="高中" min-width="150" />
+              <el-table-column prop="junior_name" label="所属初中" min-width="150" />
+              <el-table-column prop="initial" label="初始" width="76" align="right" class-name="mono" />
+              <el-table-column prop="transferred_in" label="转入" width="76" align="right" class-name="mono" />
+              <el-table-column prop="transferred_out" label="转出" width="76" align="right" class-name="mono" />
+              <el-table-column prop="effective" label="有效名额" width="90" align="right" class-name="mono" />
+              <el-table-column prop="admitted" label="已录取" width="80" align="right" class-name="mono" />
+              <el-table-column prop="remain" label="剩余" width="76" align="right" class-name="mono" />
+              <el-table-column label="守恒校验" width="96" align="center">
+                <template #default="{ row }">
+                  <el-tag
+                    size="small"
+                    :type="row.initial + row.transferred_in - row.transferred_out === row.admitted + row.remain ? 'success' : 'danger'"
+                  >
+                    {{ row.initial + row.transferred_in - row.transferred_out === row.admitted + row.remain ? '平衡' : '异常' }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+            </el-table>
+          </div>
+        </div>
+
+        <!-- 一二批结转流水 -->
+        <div class="ledger-block">
+          <div class="sub-head">
+            <h3 class="sub-title">一二批结转流水</h3>
+            <span class="sub-note">每批余缺只结转一次，统一转入本校第三批</span>
+          </div>
+          <div class="table-wrap" role="region" aria-label="一二批结转流水" tabindex="0">
+            <el-table
+              :data="activeRun.transfer_logs || []"
+              border
+              stripe
+              size="small"
+              empty-text="本次运行无剩余名额结转"
+            >
+              <el-table-column label="来源批次" width="100">
+                <template #default="{ row }">第 {{ row.source_batch }} 批</template>
+              </el-table-column>
+              <el-table-column prop="school_name" label="高中" min-width="150" />
+              <el-table-column prop="junior_name" label="来源初中" min-width="150" />
+              <el-table-column label="目标批次" width="100">
+                <template #default="{ row }">第 {{ row.target_batch }} 批</template>
+              </el-table-column>
+              <el-table-column prop="amount" label="转入名额" width="100" align="right" class-name="mono" />
+              <el-table-column prop="reason" label="流水原因" width="170" class-name="mono" />
+            </el-table>
+          </div>
+        </div>
+      </template>
+    </section>
+
+    <!-- 历史运行快照 -->
+    <section class="surface-card">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">历史运行快照</h2>
+          <p class="sub-note">只增不改，切换查看只读冻结结果</p>
+        </div>
+        <el-button size="small" :loading="appStore.loadingRuns" @click="appStore.refreshRuns">刷新列表</el-button>
+      </div>
+      <div class="table-wrap" role="region" aria-label="历史运行快照" tabindex="0">
+        <el-table :data="appStore.runs" border size="small" empty-text="尚无历史运行记录">
+          <el-table-column prop="id" label="Run ID" width="84" class-name="mono" />
+          <el-table-column label="运行时间" width="168" class-name="mono">
+            <template #default="{ row }">{{ formatTime(row.started_at) }}</template>
           </el-table-column>
-          <el-table-column prop="school_name" label="高中" min-width="160" />
-          <el-table-column prop="junior_name" label="所属初中（二批隔离）" min-width="160" />
-          <el-table-column prop="initial" label="初始" width="76" align="right" class-name="mono" />
-          <el-table-column prop="transferred_in" label="转入" width="76" align="right" class-name="mono" />
-          <el-table-column prop="transferred_out" label="转出" width="76" align="right" class-name="mono" />
-          <el-table-column prop="effective" label="有效名额" width="90" align="right" class-name="mono" />
-          <el-table-column prop="admitted" label="已录取" width="80" align="right" class-name="mono" />
-          <el-table-column prop="remain" label="剩余" width="76" align="right" class-name="mono" />
-          <el-table-column label="守恒校验" width="96" align="center">
+          <el-table-column label="模式" width="128">
             <template #default="{ row }">
-              <el-tag
-                size="small"
-                :type="row.initial + row.transferred_in - row.transferred_out === row.admitted + row.remain ? 'success' : 'danger'"
+              {{ row.mode === 'FULL' ? '完整 1–4 批' : `按批至第 ${row.target_batch} 批` }}
+            </template>
+          </el-table-column>
+          <el-table-column label="规则参数" min-width="200" class-name="mono">
+            <template #default="{ row }">{{ formatRuleParams(row.rule_params) }}</template>
+          </el-table-column>
+          <el-table-column label="父运行" width="84" class-name="mono">
+            <template #default="{ row }">{{ row.parent_run_id ? `#${row.parent_run_id}` : '-' }}</template>
+          </el-table-column>
+          <el-table-column label="data_version" width="132" class-name="mono">
+            <template #default="{ row }">{{ (row.data_version || '').slice(0, 12) }}</template>
+          </el-table-column>
+          <el-table-column label="result_hash" width="132" class-name="mono">
+            <template #default="{ row }">{{ (row.result_hash || '').slice(0, 12) }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="94">
+            <template #default="{ row }">
+              <el-tag size="small" :type="row.status === 'SUCCESS' ? 'success' : 'danger'">{{ row.status }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="110" fixed="right">
+            <template #default="{ row }">
+              <el-button
+                link
+                type="primary"
+                :disabled="activeRun?.id === row.id"
+                @click="selectRun(row.id)"
               >
-                {{ row.initial + row.transferred_in - row.transferred_out === row.admitted + row.remain ? '平衡' : '异常' }}
-              </el-tag>
+                {{ activeRun?.id === row.id ? '当前查看' : '查看快照' }}
+              </el-button>
             </template>
           </el-table-column>
         </el-table>
       </div>
-
-      <!-- 一二批结转流水 -->
-      <div class="ledger-block">
-        <h3 class="sub-title">一、二批余额结转流水（只结转一次，统一转入本校第三批）</h3>
-        <el-table
-          :data="activeRun.transfer_logs || []"
-          border
-          stripe
-          size="small"
-          empty-text="本次运行无剩余名额结转"
-        >
-          <el-table-column label="来源批次" width="100">
-            <template #default="{ row }">第 {{ row.source_batch }} 批</template>
-          </el-table-column>
-          <el-table-column prop="school_name" label="高中" min-width="160" />
-          <el-table-column prop="junior_name" label="来源初中" min-width="160" />
-          <el-table-column label="目标批次" width="100">
-            <template #default="{ row }">第 {{ row.target_batch }} 批</template>
-          </el-table-column>
-          <el-table-column prop="amount" label="转入名额" width="100" align="right" class-name="mono" />
-          <el-table-column prop="reason" label="流水原因" width="170" class-name="mono" />
-        </el-table>
-      </div>
-    </section>
-
-    <!-- 历史运行快照列表 -->
-    <section class="surface-card">
-      <div class="section-head">
-        <h2 class="section-title">历史运行快照（只增不改，支持只读切换）</h2>
-        <el-button size="small" :loading="appStore.loadingRuns" @click="appStore.refreshRuns">刷新列表</el-button>
-      </div>
-      <el-table :data="appStore.runs" border size="small" empty-text="尚无历史运行记录">
-        <el-table-column prop="id" label="Run ID" width="90" class-name="mono" />
-        <el-table-column label="模式" width="140">
-          <template #default="{ row }">
-            {{ row.mode === 'FULL' ? '完整 1–4 批' : `按批至第 ${row.target_batch} 批` }}
-          </template>
-        </el-table-column>
-        <el-table-column label="data_version" width="150" class-name="mono">
-          <template #default="{ row }">{{ (row.data_version || '').slice(0, 12) }}</template>
-        </el-table-column>
-        <el-table-column label="result_hash" width="150" class-name="mono">
-          <template #default="{ row }">{{ (row.result_hash || '').slice(0, 12) }}</template>
-        </el-table-column>
-        <el-table-column label="状态" width="100">
-          <template #default="{ row }">
-            <el-tag size="small" :type="row.status === 'SUCCESS' ? 'success' : 'danger'">{{ row.status }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="130">
-          <template #default="{ row }">
-            <el-button
-              link
-              type="primary"
-              :disabled="activeRun?.id === row.id"
-              @click="selectRun(row.id)"
-            >
-              {{ activeRun?.id === row.id ? '当前查看' : '查看快照' }}
-            </el-button>
-          </template>
-        </el-table-column>
-      </el-table>
     </section>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api } from '@/api/client'
 import { INVARIANT_LABELS } from '@/constants/reasons'
+import { buildGradientBands, calcAutoG1 } from '@/utils/bands'
 import { useAppStore } from '@/stores/app'
 
 const appStore = useAppStore()
@@ -227,34 +308,81 @@ const ruleForm = ref({
   line_min: 492,
   line_g1: 712,
   line_delta: 40,
-  control_line_op: '>='
+  control_line_op: '>=',
+  g1_mode: 'MANUAL'
 })
 
+const candidateSamples = ref([])
 const validating = ref(false)
 const validateReport = ref(null)
 const running = ref(false)
+const loadingRun = ref(false)
+const loadError = ref('')
 const activeRun = ref(null)
 const chainParentId = ref(null)
+const nextAllowedBatch = ref(1)
 
-const bandPreview = computed(() => {
-  const { line_g1: g1, line_delta: delta, line_min: l } = ruleForm.value
-  const list = [{ idx: 1, range: `>= ${g1}` }]
-  let upper = g1
-  let idx = 2
-  while (upper - delta > l && idx < 12) {
-    const lower = upper - delta
-    list.push({ idx, range: `${lower}–${upper - 1}` })
-    upper = lower
-    idx++
-  }
-  list.push({ idx, range: `${l}–${upper - 1}` })
-  return list
+const autoG1Preview = computed(() => calcAutoG1(candidateSamples.value, ruleForm.value.line_min))
+const effectiveG1 = computed(() =>
+  ruleForm.value.g1_mode === 'AUTO_TOP10' ? autoG1Preview.value : ruleForm.value.line_g1
+)
+
+const bandPreview = computed(() =>
+  buildGradientBands(effectiveG1.value, ruleForm.value.line_delta, ruleForm.value.line_min)
+)
+
+const activeBatchStep = computed(() => {
+  if (!activeRun.value) return 0
+  if (activeRun.value.mode === 'FULL') return 4
+  return Number(activeRun.value.target_batch || 0)
 })
+
+function isBatchAllowed(batch) {
+  if (batch === 1) return true
+  return batch === nextAllowedBatch.value
+}
+
+function formatTime(iso) {
+  if (!iso) return '-'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const pad = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+function formatRuleParams(rp) {
+  if (!rp) return '-'
+  return `L=${rp.line_min} / G1=${rp.line_g1} / Δ=${rp.line_delta} / ${rp.control_line_op || '>='}`
+}
+
+function syncBatchStateFromRun(run) {
+  if (run?.mode === 'BATCH' && Number(run.target_batch) < 4) {
+    chainParentId.value = run.id
+    nextAllowedBatch.value = Number(run.target_batch) + 1
+  } else {
+    chainParentId.value = null
+    nextAllowedBatch.value = 1
+  }
+}
+
+async function loadCandidatePreview() {
+  try {
+    const res = await api.listEntities('candidates', { page: 1, page_size: 200 })
+    candidateSamples.value = res.items || []
+  } catch {
+    candidateSamples.value = []
+  }
+}
 
 async function handleValidate() {
   validating.value = true
   try {
-    validateReport.value = await api.validateRun({ year: 2026, rule_params: ruleForm.value })
+    validateReport.value = await api.validateRun({
+      year: 2026,
+      rule_params: { ...ruleForm.value, line_g1: effectiveG1.value }
+    })
+  } catch (err) {
+    loadError.value = err.message || '运行前体检失败'
   } finally {
     validating.value = false
   }
@@ -262,25 +390,31 @@ async function handleValidate() {
 
 async function handleRunFull() {
   running.value = true
+  loadError.value = ''
   try {
     const res = await api.createRun({
       year: 2026,
       mode: 'FULL',
       target_batch: 4,
-      rule_params: ruleForm.value
+      rule_params: { ...ruleForm.value, line_g1: effectiveG1.value }
     })
     activeRun.value = res
-    chainParentId.value = null
+    if (res.rule_params?.line_g1) ruleForm.value.line_g1 = res.rule_params.line_g1
+    syncBatchStateFromRun(res)
     appStore.setActiveRun(res.id)
     await appStore.refreshRuns()
     ElMessage.success(`运行 #${res.id} 完成，5 条不变量已校验`)
+  } catch (err) {
+    loadError.value = err.message || '完整运行失败'
   } finally {
     running.value = false
   }
 }
 
 async function handleRunBatch(batch) {
+  if (!isBatchAllowed(batch)) return
   running.value = true
+  loadError.value = ''
   try {
     const parentId = batch === 1 ? null : chainParentId.value
     const res = await api.createRun({
@@ -288,29 +422,63 @@ async function handleRunBatch(batch) {
       mode: 'BATCH',
       target_batch: batch,
       parent_run_id: parentId,
-      rule_params: ruleForm.value
+      rule_params: { ...ruleForm.value, line_g1: effectiveG1.value }
     })
     activeRun.value = res
-    chainParentId.value = batch < 4 ? res.id : null
+    if (res.rule_params?.line_g1) ruleForm.value.line_g1 = res.rule_params.line_g1
+    syncBatchStateFromRun(res)
     appStore.setActiveRun(res.id)
     await appStore.refreshRuns()
     ElMessage.success(`第 ${batch} 批执行完成（Run #${res.id}）`)
+  } catch (err) {
+    loadError.value = err.message || `第 ${batch} 批执行失败`
   } finally {
     running.value = false
   }
 }
 
 async function selectRun(id) {
-  activeRun.value = await api.getRun(id)
-  appStore.setActiveRun(id)
+  loadingRun.value = true
+  loadError.value = ''
+  try {
+    const run = await api.getRun(id)
+    activeRun.value = run
+    appStore.setActiveRun(id)
+    syncBatchStateFromRun(run)
+  } catch (err) {
+    loadError.value = err.message || '加载运行快照失败'
+  } finally {
+    loadingRun.value = false
+  }
 }
 
-onMounted(async () => {
-  await appStore.refreshRuns()
-  if (appStore.activeRunId) {
-    await selectRun(appStore.activeRunId)
+async function initPage() {
+  loadError.value = ''
+  loadingRun.value = true
+  try {
+    await Promise.all([appStore.refreshRuns(), loadCandidatePreview()])
+    if (appStore.activeRunId) {
+      await selectRun(appStore.activeRunId)
+    } else {
+      activeRun.value = null
+      syncBatchStateFromRun(null)
+    }
+  } catch (err) {
+    loadError.value = err.message || '初始化控制台失败'
+  } finally {
+    loadingRun.value = false
   }
-})
+}
+
+watch(
+  () => appStore.mockMode,
+  () => {
+    validateReport.value = null
+    initPage()
+  }
+)
+
+onMounted(initPage)
 </script>
 
 <style scoped>
@@ -338,14 +506,50 @@ onMounted(async () => {
   grid-column: 1 / -1;
 }
 
+.auto-g1-box {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-height: 32px;
+  padding: 4px 10px;
+  background: var(--color-bg-subtle);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-weight: 600;
+}
+
+.auto-g1-note {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--color-text-muted);
+}
+
+.step-controls {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.batch-steps {
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+}
+
 .step-btns {
   display: flex;
+  align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
 }
 
 .step-btns :deep(.el-button) {
   margin-left: 0;
+}
+
+.step-hint {
+  font-size: 0.8125rem;
+  color: var(--color-text-muted);
 }
 
 .band-preview {
@@ -475,10 +679,29 @@ onMounted(async () => {
   margin-top: var(--space-5);
 }
 
+.sub-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-3);
+}
+
 .sub-title {
-  margin: 0 0 var(--space-3);
+  margin: 0;
   font-size: 0.9375rem;
   font-weight: 600;
   color: var(--color-text-primary);
+}
+
+.sub-note {
+  margin: 4px 0 0;
+  font-size: 0.8125rem;
+  color: var(--color-text-muted);
+}
+
+.table-wrap {
+  overflow-x: auto;
 }
 </style>

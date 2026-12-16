@@ -25,7 +25,8 @@ const routes = [
     name: 'cases',
     component: () => import('@/views/CasesCompareView.vue'),
     meta: { title: '高分滑档 A/B 对照' }
-  }
+  },
+  { path: '/:pathMatch(.*)*', redirect: '/data' }
 ]
 
 export default createRouter({
