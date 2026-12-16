@@ -28,7 +28,7 @@ docs/          # 设计与测试文档
 
 ## 快速启动
 
-本地一键启动（默认前端端口 `5173`，后端端口 `8000`）：
+Windows 双击根目录 `start.bat`（或运行 `.\scripts\create_shortcut.ps1` 生成带图标快捷方式 `start.lnk`），也可在终端执行：
 
 ```powershell
 .\scripts\start.ps1
