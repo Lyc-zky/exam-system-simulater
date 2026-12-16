@@ -54,14 +54,13 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "npm install 失败" }
     }
 
-    if (-not $env:NO_OPEN_BROWSER) {
-        $openCmd = 'for ($i=0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 400; try { $c = New-Object System.Net.Sockets.TcpClient("127.0.0.1", 5173); $c.Close(); Start-Process "http://127.0.0.1:5173/"; break } catch {} }'
-        Start-Process -FilePath "powershell.exe" -ArgumentList "-NoProfile", "-WindowStyle", "Hidden", "-Command", $openCmd
-    }
-
     Write-Host "服务就绪后将自动打开浏览器；按 Ctrl+C 或关闭窗口可停止服务。" -ForegroundColor Gray
     Write-Host ""
-    npm run dev -- --host 127.0.0.1 --port 5173
+    if ($env:NO_OPEN_BROWSER) {
+        npm run dev -- --host 127.0.0.1 --port 5173
+    } else {
+        npm run dev -- --host 127.0.0.1 --port 5173 --open
+    }
     if ($LASTEXITCODE -ne 0) {
         throw "前端服务异常退出 (退出码: $LASTEXITCODE)"
     }
