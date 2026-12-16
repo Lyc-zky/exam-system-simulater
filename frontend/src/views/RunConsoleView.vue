@@ -96,7 +96,8 @@
                 >
                   {{ b === 1 && nextAllowedBatch > 1 ? '重跑第 1 批' : `执行第 ${b} 批` }}
                 </el-button>
-                <span class="step-hint">
+                <span v-if="rulesChanged" class="step-hint">参数已修改，请重跑第 1 批或完整运行</span>
+                <span v-else class="step-hint">
                   {{ nextAllowedBatch <= 4 ? `当前可执行：第 ${nextAllowedBatch} 批${nextAllowedBatch > 1 ? '（或重跑第 1 批）' : ''}` : '四批已全部完成，可重跑第 1 批' }}
                 </span>
               </div>
@@ -233,7 +234,9 @@
                 <template #default="{ row }">第 {{ row.target_batch }} 批</template>
               </el-table-column>
               <el-table-column prop="amount" label="转入名额" width="100" align="right" class-name="mono" />
-              <el-table-column prop="reason" label="流水原因" width="170" class-name="mono" />
+              <el-table-column label="流水原因" width="170">
+                <template #default="{ row }">{{ row.reason === 'INIT_ADJUST' ? '未分配名额回补' : row.reason }}</template>
+              </el-table-column>
             </el-table>
           </div>
         </div>
@@ -323,9 +326,11 @@ const chainParentId = ref(null)
 const nextAllowedBatch = ref(1)
 
 const autoG1Preview = computed(() => calcAutoG1(candidateSamples.value, ruleForm.value.line_min))
-const effectiveG1 = computed(() =>
-  ruleForm.value.g1_mode === 'AUTO_TOP10' ? autoG1Preview.value : ruleForm.value.line_g1
-)
+const effectiveG1 = computed(() => {
+  if (ruleForm.value.g1_mode !== 'AUTO_TOP10') return ruleForm.value.line_g1
+  if (chainParentId.value && !rulesChanged.value) return activeRun.value.rule_params.line_g1
+  return autoG1Preview.value
+})
 
 const bandPreview = computed(() =>
   buildGradientBands(effectiveG1.value, ruleForm.value.line_delta, ruleForm.value.line_min)
@@ -337,9 +342,20 @@ const activeBatchStep = computed(() => {
   return Number(activeRun.value.target_batch || 0)
 })
 
+const rulesChanged = computed(() => {
+  if (!chainParentId.value) return false
+  const original = activeRun.value.rule_params
+  return Object.keys(ruleForm.value).some((key) =>
+    !(key === 'line_g1' && original.g1_mode === 'AUTO_TOP10') && ruleForm.value[key] !== original[key]
+  )
+})
+
+watch(ruleForm, () => { validateReport.value = null }, { deep: true })
+
 function isBatchAllowed(batch) {
+  if (running.value || loadingRun.value) return false
   if (batch === 1) return true
-  return batch === nextAllowedBatch.value
+  return !rulesChanged.value && batch === nextAllowedBatch.value
 }
 
 function formatTime(iso) {
@@ -356,7 +372,8 @@ function formatRuleParams(rp) {
 }
 
 function syncBatchStateFromRun(run) {
-  if (run?.mode === 'BATCH' && Number(run.target_batch) < 4) {
+  if (run?.mode === 'BATCH' && run.status === 'SUCCESS' && Number(run.target_batch) < 4) {
+    ruleForm.value = { ...run.rule_params }
     chainParentId.value = run.id
     nextAllowedBatch.value = Number(run.target_batch) + 1
   } else {
@@ -367,14 +384,21 @@ function syncBatchStateFromRun(run) {
 
 async function loadCandidatePreview() {
   try {
-    const res = await api.listEntities('candidates', { page: 1, page_size: 200 })
-    candidateSamples.value = res.items || []
+    const items = []
+    for (let page = 1; ; page++) {
+      const res = await api.listEntities('candidates', { page, page_size: 500 })
+      if (!res.items?.length) break
+      items.push(...res.items)
+      if (items.length >= (res.total ?? items.length)) break
+    }
+    candidateSamples.value = items
   } catch {
     candidateSamples.value = []
   }
 }
 
 async function handleValidate() {
+  loadError.value = ''
   validating.value = true
   try {
     validateReport.value = await api.validateRun({
@@ -386,6 +410,12 @@ async function handleValidate() {
   } finally {
     validating.value = false
   }
+}
+
+function reportFailure(err, fallback) {
+  const issues = err.response?.data?.errors
+  if (issues?.length) validateReport.value = { valid: false, issues }
+  loadError.value = err.message || fallback
 }
 
 async function handleRunFull() {
@@ -403,9 +433,10 @@ async function handleRunFull() {
     syncBatchStateFromRun(res)
     appStore.setActiveRun(res.id)
     await appStore.refreshRuns()
-    ElMessage.success(`运行 #${res.id} 完成，5 条不变量已校验`)
+    if (res.status === 'FAILED') loadError.value = '投档约束校验失败，请检查账本'
+    else ElMessage.success(`运行 #${res.id} 完成，5 条不变量已校验`)
   } catch (err) {
-    loadError.value = err.message || '完整运行失败'
+    reportFailure(err, '完整运行失败')
   } finally {
     running.value = false
   }
@@ -422,16 +453,17 @@ async function handleRunBatch(batch) {
       mode: 'BATCH',
       target_batch: batch,
       parent_run_id: parentId,
-      rule_params: { ...ruleForm.value, line_g1: effectiveG1.value }
+      rule_params: parentId ? { ...activeRun.value.rule_params } : { ...ruleForm.value, line_g1: effectiveG1.value }
     })
     activeRun.value = res
     if (res.rule_params?.line_g1) ruleForm.value.line_g1 = res.rule_params.line_g1
     syncBatchStateFromRun(res)
     appStore.setActiveRun(res.id)
     await appStore.refreshRuns()
-    ElMessage.success(`第 ${batch} 批执行完成（Run #${res.id}）`)
+    if (res.status === 'FAILED') loadError.value = '投档约束校验失败，请检查账本'
+    else ElMessage.success(`第 ${batch} 批执行完成（Run #${res.id}）`)
   } catch (err) {
-    loadError.value = err.message || `第 ${batch} 批执行失败`
+    reportFailure(err, `第 ${batch} 批执行失败`)
   } finally {
     running.value = false
   }
@@ -443,6 +475,7 @@ async function selectRun(id) {
   try {
     const run = await api.getRun(id)
     activeRun.value = run
+    if (run.rule_params) ruleForm.value = { ...run.rule_params }
     appStore.setActiveRun(id)
     syncBatchStateFromRun(run)
   } catch (err) {

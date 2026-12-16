@@ -22,7 +22,14 @@ http.interceptors.response.use(
 
 export async function request(config) {
   if (isMockEnabled()) {
-    return mockRequest(config)
+    try {
+      return await mockRequest(config)
+    } catch (error) {
+      if (config.url !== '/data/import' && !config.url.startsWith('/runs') && config.url !== '/cases/compare') {
+        ElMessage.error(error.message)
+      }
+      throw error
+    }
   }
   const res = await http.request(config)
   return res.data

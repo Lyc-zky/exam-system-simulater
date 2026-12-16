@@ -48,7 +48,9 @@ Write-Host "[2/2] 启动前端服务 (http://127.0.0.1:5173/)..."
 $FrontendDir = Join-Path $Root "frontend"
 Push-Location $FrontendDir
 try {
-    if (-not (Test-Path "node_modules")) {
+    if (-not (Test-Path -LiteralPath "node_modules/vite/package.json") -or
+        -not (Test-Path -LiteralPath "node_modules/papaparse/package.json") -or
+        -not (Test-Path -LiteralPath "node_modules/read-excel-file/package.json")) {
         Write-Host "首次运行，正在安装前端依赖..."
         npm install
         if ($LASTEXITCODE -ne 0) { throw "npm install 失败" }

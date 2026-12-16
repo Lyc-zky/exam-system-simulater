@@ -17,7 +17,7 @@
             <div class="tpl-format-row">
               <span class="tpl-label">文件格式</span>
               <el-radio-group v-model="templateFormat" size="small">
-                <el-radio-button value="xlsx">.xlsx</el-radio-button>
+                <el-radio-button value="xlsx" :disabled="appStore.mockMode">.xlsx</el-radio-button>
                 <el-radio-button value="csv">.csv</el-radio-button>
               </el-radio-group>
             </div>
@@ -341,7 +341,7 @@
           <el-form-item label="高中" prop="school_id">
             <el-select v-model="formModel.school_id" style="width: 100%">
               <el-option
-                v-for="s in batch3HighOptions"
+                v-for="s in schoolsForBatch(1)"
                 :key="s.id"
                 :label="`${s.code} ${s.name}`"
                 :value="s.id"
@@ -395,7 +395,7 @@
           </el-form-item>
           <el-form-item label="目标高中" prop="target_school_id">
             <el-select v-model="formModel.target_school_id" style="width: 100%">
-              <el-option v-for="s in highOptions" :key="s.id" :label="`${s.code} ${s.name}`" :value="s.id" />
+              <el-option v-for="s in schoolsForBatch(formModel.batch)" :key="s.id" :label="`${s.code} ${s.name}`" :value="s.id" />
             </el-select>
           </el-form-item>
         </template>
@@ -424,7 +424,7 @@
           </el-select>
         </el-form-item>
         <el-form-item label="绑定计划">
-          <span class="mono">{{ quotaForm.plan_id ? `Plan #${quotaForm.plan_id} (第2批 QUOTA_POOL)` : '未匹配到名额分配池' }}</span>
+          <span>{{ selectedPool ? `计划 ${selectedPool.id}，总额 ${selectedPool.initial_quota} 人` : '未匹配到名额分配池' }}</span>
         </el-form-item>
         <el-form-item label="生源初中" prop="junior_id">
           <el-select v-model="quotaForm.junior_id" style="width: 100%">
@@ -433,6 +433,7 @@
         </el-form-item>
         <el-form-item label="分配名额" prop="initial_quota">
           <el-input-number v-model="quotaForm.initial_quota" :min="1" />
+          <span v-if="selectedPool" class="field-hint">本行最多可分配 {{ quotaAvailable }} 人</span>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -444,6 +445,7 @@
     <!-- 批量导入弹窗 -->
     <el-dialog v-model="importVisible" title="批量导入与逐行校验" width="660px">
       <div class="import-box">
+        <p v-if="appStore.mockMode">按模板追加 UTF-8 CSV 或 XLSX 首张表。刷新页面将重置演示数据。</p>
         <div class="import-row">
           <label class="import-label" for="import-entity-select">导入实体</label>
           <el-select id="import-entity-select" v-model="importEntity" style="width: 240px">
@@ -484,16 +486,17 @@
 
     <!-- 可复现虚构数据生成弹窗 -->
     <el-dialog v-model="genVisible" title="可复现虚构数据生成" width="480px">
+      <p v-if="appStore.mockMode">生成后替换当前基础数据，保留本次会话的历史运行。小样例固定使用种子 2026。</p>
       <el-form :model="genForm" label-width="96px">
         <el-form-item label="数据档位">
           <el-radio-group v-model="genForm.scale">
             <el-radio value="small">small（16 考生）</el-radio>
             <el-radio value="medium">medium（2000 考生）</el-radio>
-            <el-radio value="large">large（15 万考生）</el-radio>
+            <el-radio value="large" :disabled="appStore.mockMode">large（15 万考生，需后端）</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="随机种子">
-          <el-input-number v-model="genForm.seed" :min="1" :max="999999" />
+          <el-input-number v-model="genForm.seed" :min="1" :max="999999" :disabled="appStore.mockMode && genForm.scale === 'small'" />
         </el-form-item>
       </el-form>
       <div v-if="genResult" class="gen-summary">
@@ -562,7 +565,7 @@ const editingQuotaId = ref(null)
 const savingQuota = ref(false)
 const quotaForm = ref({ plan_id: null, school_id: null, junior_id: null, initial_quota: 1 })
 
-const templateFormat = ref('xlsx')
+const templateFormat = ref(appStore.mockMode ? 'csv' : 'xlsx')
 const importVisible = ref(false)
 const importEntity = ref('candidates')
 const importing = ref(false)
@@ -575,6 +578,11 @@ const genVisible = ref(false)
 const generating = ref(false)
 const genForm = ref({ scale: 'small', seed: 2026 })
 const genResult = ref(null)
+
+watch(() => genForm.value.scale, (scale) => {
+  if (appStore.mockMode && scale === 'small') genForm.value.seed = 2026
+  genResult.value = null
+})
 
 const tabLabels = {
   high_schools: '高中',
@@ -600,9 +608,23 @@ const quotaHighOptions = computed(() => {
   return batch3HighOptions.value.filter((s) => ids.has(s.id))
 })
 
+const selectedPool = computed(() => quotaPoolPlans.value.find((p) => p.id === quotaForm.value.plan_id))
+const quotaAvailable = computed(() => {
+  const assigned = quotaRows.value
+    .filter((q) => q.plan_id === quotaForm.value.plan_id && q.id !== editingQuotaId.value)
+    .reduce((sum, q) => sum + q.initial_quota, 0)
+  return (selectedPool.value?.initial_quota ?? 0) - assigned
+})
+
+function schoolsForBatch(batch) {
+  const ids = new Set(allPlans.value.filter((p) => p.batch === batch).map((p) => p.school_id))
+  return highOptions.value.filter((s) => ids.has(s.id))
+}
+
 const planHighOptions = computed(() => {
   const b = Number(formModel.value.batch)
-  if (b === 1 || b === 2 || b === 3) return batch3HighOptions.value
+  if (b === 1) return batch3HighOptions.value.filter((s) => s.self_recruit_flag)
+  if (b === 2 || b === 3) return batch3HighOptions.value
   if (b === 4) return batch4HighOptions.value
   return highOptions.value
 })
@@ -681,7 +703,7 @@ const quotaRules = {
   initial_quota: [{ required: true, message: '请输入分配名额', trigger: 'change' }]
 }
 
-// 表单字段联动（F04）
+// 表单字段联动
 watch(
   () => formModel.value.unified_batch,
   (val) => {
@@ -706,6 +728,9 @@ watch(
     } else if (activeTab.value === 'volunteers') {
       const maxSeq = BATCH_VOL_LIMIT[Number(b)] || 6
       if (formModel.value.seq > maxSeq) formModel.value.seq = maxSeq
+      if (!schoolsForBatch(b).some((s) => s.id === formModel.value.target_school_id)) {
+        formModel.value.target_school_id = null
+      }
     }
   }
 )
@@ -750,13 +775,21 @@ async function searchCandidates(query = '') {
   }
 }
 
+async function allRows(entity) {
+  const items = []
+  for (let page = 1; ; page++) {
+    const result = await api.listEntities(entity, { page, page_size: 500 })
+    if (!result.items?.length) break
+    items.push(...result.items)
+    if (items.length >= (result.total ?? items.length)) break
+  }
+  return items
+}
+
 async function loadLookups() {
-  const [sRes, pRes] = await Promise.all([
-    api.listEntities('schools', { page: 1, page_size: 500 }),
-    api.listEntities('plans', { page: 1, page_size: 500 })
-  ])
-  allSchools.value = sRes.items || []
-  allPlans.value = pRes.items || []
+  const [schools, plans] = await Promise.all([allRows('schools'), allRows('plans')])
+  allSchools.value = schools
+  allPlans.value = plans
 }
 
 async function loadTable() {
@@ -773,8 +806,7 @@ async function loadTable() {
     total.value = res.total ?? rows.value.length
 
     if (activeTab.value === 'plans') {
-      const qRes = await api.listEntities('quota-allocations', { page: 1, page_size: 200 })
-      quotaRows.value = qRes.items || []
+      quotaRows.value = await allRows('quota-allocations')
     }
   } catch (err) {
     loadError.value = err.message || '加载基础数据失败'
@@ -836,7 +868,7 @@ async function openCreate() {
     await ensureCandidateOptionsForForm()
     formModel.value = {
       candidate_id: candidateOptions.value[0]?.id ?? null,
-      school_id: batch3HighOptions.value[0]?.id ?? null,
+      school_id: schoolsForBatch(1)[0]?.id ?? null,
       status: 'PASS',
       rank: 1
     }
@@ -846,7 +878,7 @@ async function openCreate() {
       candidate_id: candidateOptions.value[0]?.id ?? null,
       batch: 3,
       seq: 1,
-      target_school_id: highOptions.value[0]?.id ?? null
+      target_school_id: schoolsForBatch(3)[0]?.id ?? null
     }
   }
   formVisible.value = true
@@ -859,7 +891,14 @@ async function openEdit(row) {
   if (activeTab.value === 'qualifications' || activeTab.value === 'volunteers') {
     await ensureCandidateOptionsForForm(row)
   }
-  formModel.value = { ...row }
+  const fields = {
+    schools: ['code', 'name', 'type', 'unified_batch', 'self_recruit_flag'],
+    candidates: ['exam_no', 'name', 'junior_id', 'total_score', 'tie_seq'],
+    plans: ['batch', 'school_id', 'category', 'initial_quota', 'control_line'],
+    qualifications: ['candidate_id', 'school_id', 'status', 'rank'],
+    volunteers: ['candidate_id', 'batch', 'seq', 'target_school_id']
+  }
+  formModel.value = Object.fromEntries(fields[entityApiPath()].map((key) => [key, row[key]]))
   formVisible.value = true
   await nextTick()
   formRef.value?.clearValidate()
@@ -948,6 +987,10 @@ async function submitQuota() {
     ElMessage.warning('所选高中尚未配置第二批 QUOTA_POOL 招生计划')
     return
   }
+  if (quotaForm.value.initial_quota > quotaAvailable.value) {
+    ElMessage.error(`超过第二批计划，本行最多可分配 ${quotaAvailable.value} 人`)
+    return
+  }
   savingQuota.value = true
   try {
     if (editingQuotaId.value) {
@@ -1024,6 +1067,9 @@ async function submitImport(demoDirty) {
     const res = await api.importData(fd)
     ElMessage.success(res.message || '导入校验通过')
     importVisible.value = false
+    candidateOptions.value = []
+    page.value = 1
+    keyword.value = ''
     await loadTable()
   } catch (err) {
     const errs = err.response?.data?.errors
@@ -1031,6 +1077,8 @@ async function submitImport(demoDirty) {
       importErrors.value = errs
       await nextTick()
       errorSummaryRef.value?.focus()
+    } else {
+      ElMessage.error(err.message || '导入失败')
     }
   } finally {
     importing.value = false
@@ -1039,12 +1087,16 @@ async function submitImport(demoDirty) {
 
 async function submitGenerate() {
   generating.value = true
+  genResult.value = null
   try {
+    if (appStore.mockMode && genForm.value.scale === 'small') genForm.value.seed = 2026
     genResult.value = await api.generateData(genForm.value)
     ElMessage.success('虚构数据已生成')
     candidateOptions.value = []
-    await loadTable()
-    appStore.refreshRuns()
+    keyword.value = ''
+    page.value = 1
+    if (genResult.value.run_id) appStore.setActiveRun(genResult.value.run_id)
+    await Promise.all([loadTable(), appStore.refreshRuns()])
   } catch {
     // 错误已提示
   } finally {
@@ -1055,6 +1107,9 @@ async function submitGenerate() {
 watch(
   () => appStore.mockMode,
   () => {
+    templateFormat.value = appStore.mockMode ? 'csv' : 'xlsx'
+    genForm.value.scale = 'small'
+    genResult.value = null
     candidateOptions.value = []
     page.value = 1
     loadTable()

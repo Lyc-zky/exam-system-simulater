@@ -6,6 +6,7 @@ export const REASON_MAP = {
   RANK_INSUFFICIENT: { label: '自招考核排名不足', type: 'warning' },
   NOT_IN_POOL: { label: '所属初中无该校指标', type: 'info' },
   ALREADY_ADMITTED: { label: '前序批次或志愿已录', type: 'success' },
+  PENDING: { label: '所填批次尚未执行', type: 'info' },
   NO_VOLUNTEER: { label: '未填报该批次志愿', type: 'info' }
 }
 

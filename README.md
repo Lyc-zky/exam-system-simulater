@@ -6,7 +6,7 @@
 
 - 后端：Python 3.11+ / FastAPI / SQLAlchemy / SQLite（大规模压测切 PostgreSQL）
 - 前端：Vue 3 / Vite / Element Plus / ECharts
-- 测试：pytest
+- 测试：Node.js 内置测试工具（前端演示），pytest（后端）
 - 部署：Docker Compose
 
 ## 目录结构
@@ -41,6 +41,13 @@ docker compose up --build -d
 ```
 
 详见 [docs/deploy.md](docs/deploy.md) 与 [docs/demo_script.md](docs/demo_script.md)。
+
+在仓库根目录运行前端回归测试，覆盖名额、快照、志愿和文件导入。
+
+```powershell
+npm --prefix frontend ci
+npm --prefix frontend test
+```
 
 ## 分支规范
 

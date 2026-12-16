@@ -125,7 +125,7 @@
             <el-table :data="editedVolunteers" border size="small" empty-text="暂无志愿">
               <el-table-column label="批次" width="116">
                 <template #default="{ row }">
-                  <el-select v-model="row.batch" size="small" @change="reindexVols">
+                  <el-select v-model="row.batch" size="small" @change="changeBatch(row)">
                     <el-option v-for="b in BATCH_OPTIONS" :key="b.value" :label="`第 ${b.value} 批`" :value="b.value" />
                   </el-select>
                 </template>
@@ -136,7 +136,7 @@
               <el-table-column label="目标高中" min-width="156">
                 <template #default="{ row }">
                   <el-select v-model="row.target_school_id" size="small" style="width: 100%">
-                    <el-option v-for="s in highSchools" :key="s.id" :label="`${s.code} ${s.name}`" :value="s.id" />
+                    <el-option v-for="s in schoolsForBatch(row.batch)" :key="s.id" :label="`${s.code} ${s.name}`" :value="s.id" />
                   </el-select>
                 </template>
               </el-table-column>
@@ -326,6 +326,15 @@ const appStore = useAppStore()
 const selectedRunId = ref(null)
 const activePreset = ref('case1')
 const highSchools = ref([])
+const planStates = computed(() => appStore.runs.find((r) => r.id === selectedRunId.value)?.plan_states || [])
+function schoolsForBatch(batch) {
+  const ids = new Set(planStates.value.filter((p) => p.batch === batch).map((p) => p.school_id))
+  return highSchools.value.filter((s) => planStates.value.length ? ids.has(s.id) : s.unified_batch === (batch === 4 ? 4 : 3))
+}
+function changeBatch(row) {
+  if (!schoolsForBatch(row.batch).some((s) => s.id === row.target_school_id)) row.target_school_id = null
+  reindexVols()
+}
 const candidateOptions = ref([])
 const searchingCands = ref(false)
 const targetCandidateId = ref(null)
@@ -372,11 +381,10 @@ function reindexVols() {
 async function searchCandidates(query = '') {
   searchingCands.value = true
   try {
-    const res = await api.listEntities('candidates', {
-      keyword: query?.trim() || undefined,
-      page: 1,
-      page_size: 50
-    })
+    const params = { keyword: query?.trim() || undefined, page: 1, page_size: 50 }
+    const res = selectedRunId.value
+      ? await api.getCandidateResults(selectedRunId.value, params)
+      : await api.listEntities('candidates', params)
     candidateOptions.value = res.items || []
   } catch {
     candidateOptions.value = []
@@ -392,18 +400,9 @@ async function loadBaselineForCandidate(candId) {
     return
   }
   if (selectedRunId.value) {
-    try {
-      const trace = await api.getCandidateTrace(selectedRunId.value, candId)
-      baselineVolunteers.value = (trace.volunteers || []).map((v) => ({
-        batch: v.batch,
-        seq: v.seq,
-        target_school_id: v.target_school_id,
-        school_name: v.school_name
-      }))
-      return
-    } catch {
-      // 回退至基础志愿列表接口
-    }
+    const trace = await api.getCandidateTrace(selectedRunId.value, candId)
+    baselineVolunteers.value = trace.volunteers || []
+    return
   }
   const vRes = await api.listEntities('volunteers', { candidate_id: candId, page: 1, page_size: 50 })
   baselineVolunteers.value = (vRes.items || [])
@@ -454,7 +453,7 @@ function addVolunteerRow() {
   editedVolunteers.value.push({
     batch: 4,
     seq: 1,
-    target_school_id: schoolByCode('H3')?.id || highSchools.value[0]?.id || null
+    target_school_id: schoolsForBatch(4)[0]?.id ?? null
   })
   reindexVols()
 }
@@ -481,6 +480,10 @@ function validateEditedVolunteers() {
       ElMessage.warning('存在未选择目标高中的志愿行')
       return false
     }
+    if (!schoolsForBatch(v.batch).some((s) => s.id === v.target_school_id)) {
+      ElMessage.warning(`目标高中没有第 ${v.batch} 批招生计划`)
+      return false
+    }
     const key = `${v.batch}:${v.target_school_id}`
     if (seen.has(key)) {
       ElMessage.warning(`第 ${v.batch} 批存在重复填报同一高中的志愿`)
@@ -503,6 +506,7 @@ async function runCompare() {
   if (!validateEditedVolunteers()) return
   comparing.value = true
   loadError.value = ''
+  compareResult.value = null
   try {
     compareResult.value = await api.compareCase({
       run_id: selectedRunId.value || undefined,
@@ -520,7 +524,10 @@ async function resolvePresetCandidate(presetKey) {
   const targetExamNo = presetKey === 'case1' ? '20260007' : '20260004'
   let found = candidateOptions.value.find((c) => c.exam_no === targetExamNo)
   if (!found) {
-    const res = await api.listEntities('candidates', { keyword: targetExamNo, page: 1, page_size: 10 })
+    const params = { keyword: targetExamNo, page: 1, page_size: 10 }
+    const res = selectedRunId.value
+      ? await api.getCandidateResults(selectedRunId.value, params)
+      : await api.listEntities('candidates', params)
     found = (res.items || []).find((c) => c.exam_no === targetExamNo)
     if (found && !candidateOptions.value.some((c) => c.id === found.id)) {
       candidateOptions.value = [found, ...candidateOptions.value]
@@ -558,6 +565,7 @@ async function handleCandidateChange(cid) {
 
 async function handleRunChange() {
   appStore.setActiveRun(selectedRunId.value)
+  await loadOptions()
   if (activePreset.value !== 'custom') {
     await loadPreset(activePreset.value)
   } else if (targetCandidateId.value) {
@@ -572,17 +580,25 @@ function openDiffLogs(row) {
   logDrawerVisible.value = true
 }
 
+async function loadOptions() {
+  const [schools] = await Promise.all([
+    selectedRunId.value
+      ? api.getSchoolResults(selectedRunId.value)
+      : api.listEntities('schools', { page: 1, page_size: 500 }),
+    searchCandidates('')
+  ])
+  highSchools.value = selectedRunId.value
+    ? schools.items.map((s) => ({ id: s.school_id, name: s.school_name, code: s.school_code, unified_batch: s.unified_batch }))
+    : schools.items.filter((s) => s.type === 'HIGH')
+}
+
 async function initPage() {
   initializing.value = true
   loadError.value = ''
   try {
     await appStore.refreshRuns()
     selectedRunId.value = appStore.activeRunId || appStore.runs[0]?.id || null
-    const [sRes] = await Promise.all([
-      api.listEntities('schools', { page: 1, page_size: 500 }),
-      searchCandidates('')
-    ])
-    highSchools.value = (sRes.items || []).filter((s) => s.type === 'HIGH')
+    await loadOptions()
     await loadPreset('case1')
   } catch (err) {
     loadError.value = err.message || '加载滑档对照页面失败'

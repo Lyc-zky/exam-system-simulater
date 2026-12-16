@@ -1,4 +1,7 @@
-import { buildGradientBands, calcAutoG1 } from '@/utils/bands'
+import { buildGradientBands, calcAutoG1 } from '../utils/bands.js'
+import { fail, rejectIssues, validateData } from './validation.js'
+import { appendImport, readImport, template } from './importData.js'
+import { extendDemo } from './demo.js'
 
 const STORAGE_KEY = 'gz_sim_mock_mode'
 
@@ -125,9 +128,9 @@ function hashString(str) {
 
 function resolveRuleParams(snapshot, rawParams = {}) {
   const lineMin = Number(rawParams.line_min ?? 492)
-  const lineDelta = Math.max(1, Number(rawParams.line_delta ?? 40))
-  const controlOp = rawParams.control_line_op === '>' ? '>' : '>='
-  const g1Mode = rawParams.g1_mode === 'AUTO_TOP10' ? 'AUTO_TOP10' : 'MANUAL'
+  const lineDelta = Number(rawParams.line_delta ?? 40)
+  const controlOp = rawParams.control_line_op ?? '>='
+  const g1Mode = rawParams.g1_mode ?? 'MANUAL'
   const lineG1 =
     g1Mode === 'AUTO_TOP10'
       ? calcAutoG1(snapshot.candidates, lineMin)
@@ -143,6 +146,7 @@ function resolveRuleParams(snapshot, rawParams = {}) {
 
 function executeSimulation(snapshot, rawRuleParams, targetBatch = 4, prevState = null) {
   const ruleParams = resolveRuleParams(snapshot, rawRuleParams)
+  rejectIssues(validateData(snapshot, ruleParams).issues)
   const { line_min: L, line_g1: G1, line_delta: delta, control_line_op: controlOp } = ruleParams
   const bands = buildGradientBands(G1, delta, L)
   const schoolMap = Object.fromEntries(snapshot.schools.map((s) => [s.id, s]))
@@ -177,7 +181,7 @@ function executeSimulation(snapshot, rawRuleParams, targetBatch = 4, prevState =
             junior_id: q.junior_id,
             batch: 2,
             category: 'QUOTA_ALLOC',
-            control_line: parentPlan?.control_line ?? L,
+            control_line: parentPlan.control_line,
             initial: q.initial_quota,
             transferred_in: 0,
             transferred_out: 0,
@@ -191,13 +195,32 @@ function executeSimulation(snapshot, rawRuleParams, targetBatch = 4, prevState =
   const admissions = prevState ? clone(prevState.admissions) : []
   const logs = prevState ? clone(prevState.logs) : []
   const transfers = prevState ? clone(prevState.transfers) : []
+  // 未分配到初中的名额只在初始化时回补统招，后续批次继承已调整的账本。
+  if (!prevState) {
+    for (const pool of snapshot.plans.filter((p) => p.batch === 2)) {
+      const assigned = snapshot.quota_allocations
+        .filter((q) => q.plan_id === pool.id)
+        .reduce((sum, q) => sum + q.initial_quota, 0)
+      const amount = pool.initial_quota - assigned
+      if (!amount) continue
+      const target = planStates.find((p) => p.batch === 3 && p.school_id === pool.school_id)
+      target.initial += amount
+      target.effective += amount
+      target.remain += amount
+      transfers.push({
+        source_plan_scope: 'PLAN', source_plan_id: pool.id, source_batch: 2,
+        school_id: pool.school_id, junior_id: null, target_plan_id: target.ref_plan_id,
+        target_batch: 3, amount, reason: 'INIT_ADJUST'
+      })
+    }
+  }
   const admittedCandIds = new Set(admissions.map((a) => a.candidate_id))
   const startBatch = prevState ? prevState.completedBatch + 1 : 1
   let stepSeq = logs.length + 1
   let admitOrder = admissions.length + 1
 
-  const volLookup = (candId, batch, seq) =>
-    snapshot.volunteers.find((v) => v.candidate_id === candId && v.batch === batch && v.seq === seq)
+  const choices = new Map(snapshot.volunteers.map((v) => [`${v.candidate_id}:${v.batch}:${v.seq}`, v]))
+  const volLookup = (candId, batch, seq) => choices.get(`${candId}:${batch}:${seq}`)
 
   for (let batch = startBatch; batch <= targetBatch; batch++) {
     if (batch === 1) {
@@ -540,14 +563,8 @@ function executeSimulation(snapshot, rawRuleParams, targetBatch = 4, prevState =
     if (!c || c.total_score < L) return false
     const ps = planStates.find((p) => p.plan_scope === a.plan_scope && p.ref_plan_id === a.ref_plan_id)
     if (!ps || !meetsControl(c.total_score, ps.control_line, controlOp)) return false
-    const vol = snapshot.volunteers.find(
-      (v) =>
-        v.candidate_id === a.candidate_id &&
-        v.batch === a.batch &&
-        v.seq === a.vol_seq &&
-        v.target_school_id === a.school_id
-    )
-    if (!vol) return false
+    const vol = volLookup(a.candidate_id, a.batch, a.vol_seq)
+    if (vol?.target_school_id !== a.school_id) return false
     if (a.batch === 1) {
       const qual = snapshot.qualifications.find(
         (q) => q.candidate_id === a.candidate_id && q.school_id === a.school_id && q.status === 'PASS'
@@ -557,7 +574,15 @@ function executeSimulation(snapshot, rawRuleParams, targetBatch = 4, prevState =
     if (a.batch === 2 && ps.junior_id !== c.junior_id) return false
     return true
   })
-  const conserveOk = planStates.every((p) => p.initial + p.transferred_in - p.transferred_out === p.admitted + p.remain)
+  const schoolBalance = new Map()
+  for (const p of snapshot.plans) {
+    schoolBalance.set(p.school_id, (schoolBalance.get(p.school_id) || 0) + p.initial_quota)
+  }
+  for (const p of planStates) {
+    schoolBalance.set(p.school_id, schoolBalance.get(p.school_id) - p.admitted - p.remain)
+  }
+  const conserveOk = [...schoolBalance.values()].every((balance) => balance === 0) &&
+    planStates.every((p) => p.initial + p.transferred_in - p.transferred_out === p.admitted + p.remain)
   const totalAdmittedFromPlans = planStates.reduce((acc, p) => acc + p.admitted, 0)
   const statsOk = totalAdmittedFromPlans === admissions.length
   const invariants = {
@@ -582,9 +607,21 @@ function executeSimulation(snapshot, rawRuleParams, targetBatch = 4, prevState =
 }
 
 function buildRunRecord(snapshot, rawRuleParams, mode, targetBatch, parentRunId = null) {
-  const prevRun = parentRunId ? db.runs.find((r) => r.id === Number(parentRunId)) : null
+  const prevRun = parentRunId == null ? null : getRun(parentRunId)
+  if (mode === 'BATCH') {
+    if (!Number.isInteger(targetBatch) || targetBatch > 4 || targetBatch !== (prevRun?.target_batch ?? 0) + 1 ||
+        (prevRun && (prevRun.mode !== 'BATCH' || prevRun.status !== 'SUCCESS'))) {
+      fail('target_batch', 'INVALID_BATCH', '请从第一批开始，按顺序执行下一批')
+    }
+  } else if (mode !== 'FULL' || prevRun) {
+    fail('mode', 'INVALID_MODE', '完整运行须从第一批重新开始')
+  }
   const effectiveSnap = prevRun ? prevRun._snapshot : snapshot
-  const sim = executeSimulation(effectiveSnap, rawRuleParams, targetBatch, prevRun?._sim || null)
+  const rules = resolveRuleParams(effectiveSnap, { ...prevRun?.rule_params, ...rawRuleParams })
+  if (prevRun && Object.keys(rules).some((key) => rules[key] !== prevRun.rule_params[key])) {
+    fail('rule_params', 'RULES_CHANGED', '参数已变化，请重新执行第一批或完整运行')
+  }
+  const sim = executeSimulation(effectiveSnap, rules, targetBatch, prevRun?._sim)
   const id = db.runs.length + 1
   const dataVersion = hashString(JSON.stringify(effectiveSnap))
   const resultHash = hashString(JSON.stringify(sim.admissions))
@@ -638,9 +675,10 @@ buildRunRecord(
   4
 )
 
-function getRunOrLatest(runId) {
-  const id = Number(runId)
-  return db.runs.find((r) => r.id === id) || db.runs[0]
+function getRun(runId) {
+  const run = db.runs.find((r) => r.id === Number(runId))
+  if (!run) fail('run_id', 'INVALID_RUN', '运行记录不存在，请重新选择')
+  return run
 }
 
 function buildPlanStats(run) {
@@ -785,6 +823,11 @@ function decorateEntityRows(key, list) {
 }
 
 export async function mockRequest(config) {
+  const result = await handleRequest(config)
+  return result instanceof Blob ? result : clone(result)
+}
+
+async function handleRequest(config) {
   const url = config.url.replace(/^\/api/, '')
   const method = (config.method || 'GET').toUpperCase()
   const params = config.params || {}
@@ -815,108 +858,59 @@ export async function mockRequest(config) {
       const size = Number(params.page_size || 20)
       return { items: list.slice((page - 1) * size, page * size), total: list.length }
     }
+    const list = db[key].slice()
+    const index = list.findIndex((x) => x.id === id)
+    if (method !== 'POST' && index < 0) fail('id', 'NOT_FOUND', '记录不存在')
+    let item
     if (method === 'POST') {
-      const item = { id: ++db.nextId, year: 2026, ...data }
-      db[key].push(item)
-      return item
+      item = { ...data, id: db.nextId + 1, year: 2026 }
+      list.push(item)
+    } else if (method === 'PUT') {
+      item = { ...list[index], ...data, id, year: 2026 }
+      list[index] = item
+    } else if (method === 'DELETE') {
+      list.splice(index, 1)
+    } else {
+      fail('method', 'INVALID_METHOD', '不支持此操作')
     }
-    if (method === 'PUT' && id) {
-      const idx = db[key].findIndex((x) => x.id === id)
-      if (idx >= 0) db[key][idx] = { ...db[key][idx], ...data }
-      return db[key][idx]
-    }
-    if (method === 'DELETE' && id) {
-      db[key] = db[key].filter((x) => x.id !== id)
-      return { ok: true }
-    }
+    rejectIssues(validateData({ ...db, [key]: list }).issues)
+    db[key] = list
+    if (method === 'POST') db.nextId++
+    return item ?? { ok: true }
   }
 
   // 模板下载 / 导入 / 数据生成
   if (url.startsWith('/data/template/')) {
-    const entity = url.split('/').pop()
-    const headers = {
-      schools: 'code,name,type,unified_batch,self_recruit_flag\n',
-      candidates: 'exam_no,name,junior_code,total_score,tie_seq\n',
-      plans: 'school_code,batch,category,initial_quota,control_line\n',
-      quota_allocations: 'school_code,junior_code,initial_quota\n',
-      'quota-allocations': 'school_code,junior_code,initial_quota\n',
-      qualifications: 'exam_no,school_code,status,rank\n',
-      volunteers: 'exam_no,batch,seq,target_school_code\n'
-    }
-    return new Blob(['\uFEFF' + (headers[entity] || 'id,name\n')], { type: 'text/csv;charset=utf-8' })
+    return template(url.split('/').pop())
   }
 
   if (url === '/data/import' && method === 'POST') {
-    const demoDirty = data instanceof FormData && data.get('demo_dirty') === 'true'
-    if (demoDirty) {
-      const err = new Error('校验失败')
-      err.response = {
-        data: {
-          errors: [
-            { row: 3, field: 'exam_no', code: 'DUPLICATE_EXAM_NO', message: '考生号 20260001 重复' },
-            { row: 5, field: 'total_score', code: 'INVALID_SCORE', message: '总分 850 超出合法区间 [0, 810]' },
-            { row: 8, field: 'tie_seq', code: 'DUPLICATE_TIE_SEQ', message: '同分 690 下同分序号 1 冲突' },
-            { row: 11, field: 'seq', code: 'VOLUNTEER_GAP', message: '第三批志愿序号跳号（缺少第 2 志愿）' }
-          ]
-        }
-      }
-      throw err
-    }
-    return { imported: db.candidates.length, message: 'Mock 模式导入校验通过' }
+    const upload = await readImport(data)
+    return appendImport(db, upload)
   }
 
   if (url === '/data/generate' && method === 'POST') {
-    const scale = data?.scale || 'small'
-    if (scale === 'small') {
-      db = createInitialState()
-      buildRunRecord(
-        currentSnapshot(),
-        { line_min: 492, line_g1: 712, line_delta: 40, control_line_op: '>=', g1_mode: 'MANUAL' },
-        'FULL',
-        4
-      )
-      return {
-        scale: 'small',
-        seed: data?.seed || 2026,
-        summary: {
-          schools: db.schools.length,
-          candidates: db.candidates.length,
-          plans: db.plans.length,
-          volunteers: db.volunteers.length
-        }
-      }
-    }
-    const count = scale === 'medium' ? 2000 : 150000
+    const scale = data?.scale ?? 'small'
+    if (!['small', 'medium'].includes(scale)) fail('scale', 'INVALID_SCALE', '15 万人档位需要真实后端')
+    const seed = scale === 'small' ? 2026 : Number(data?.seed ?? 2026)
+    if (!Number.isInteger(seed) || seed < 1 || seed > 999999) fail('seed', 'INVALID_SEED', '种子应为 1 至 999999 的整数')
+    const next = createInitialState()
+    if (scale === 'medium') extendDemo(next, seed)
+    next.runs = db.runs
+    db = next
+    const run = buildRunRecord(currentSnapshot(), {}, 'FULL', 4)
     return {
-      scale,
-      seed: data?.seed || 2026,
+      scale, seed, run_id: run.id,
       summary: {
-        schools: scale === 'medium' ? 70 : 650,
-        candidates: count,
-        plans: scale === 'medium' ? 60 : 450,
-        volunteers: count * 6
-      },
-      note: 'Mock 模式仅返回规模摘要，大规模生成请切换真实后端'
+        schools: db.schools.length, candidates: db.candidates.length,
+        plans: db.plans.length, volunteers: db.volunteers.length
+      }
     }
   }
 
   // 运行前校验 & 执行
   if (url === '/runs/validate' && method === 'POST') {
-    const issues = []
-    const examNos = new Set()
-    for (const c of db.candidates) {
-      if (examNos.has(c.exam_no)) issues.push({ field: 'exam_no', message: `考生号 ${c.exam_no} 重复` })
-      examNos.add(c.exam_no)
-      if (c.total_score < 0 || c.total_score > 810) {
-        issues.push({ field: 'total_score', message: `考生 ${c.name} 分数非法: ${c.total_score}` })
-      }
-    }
-    return {
-      valid: issues.length === 0,
-      issues,
-      checked_candidates: db.candidates.length,
-      checked_plans: db.plans.length
-    }
+    return validateData(db, resolveRuleParams(db, data?.rule_params))
   }
 
   if (url === '/runs' && method === 'GET') {
@@ -928,13 +922,13 @@ export async function mockRequest(config) {
 
   if (url === '/runs' && method === 'POST') {
     const mode = data?.mode || 'FULL'
-    const targetBatch = mode === 'FULL' ? 4 : Number(data?.target_batch || 1)
+    const targetBatch = mode === 'FULL' ? 4 : Number(data?.target_batch ?? 1)
     const run = buildRunRecord(
       currentSnapshot(),
-      data?.rule_params || { line_min: 492, line_g1: 712, line_delta: 40, control_line_op: '>=', g1_mode: 'MANUAL' },
+      data?.rule_params,
       mode,
       targetBatch,
-      data?.parent_run_id || null
+      data?.parent_run_id ?? null
     )
     const { _snapshot, _sim, ...clean } = run
     return clean
@@ -942,7 +936,7 @@ export async function mockRequest(config) {
 
   const runDetail = url.match(/^\/runs\/(\d+)$/)
   if (runDetail && method === 'GET') {
-    const run = getRunOrLatest(runDetail[1])
+    const run = getRun(runDetail[1])
     const { _snapshot, _sim, ...clean } = run
     return clean
   }
@@ -950,7 +944,7 @@ export async function mockRequest(config) {
   // 统计与查询
   const statsMatch = url.match(/^\/stats\/(\d+)$/)
   if (statsMatch) {
-    const run = getRunOrLatest(statsMatch[1])
+    const run = getRun(statsMatch[1])
     const planStats = buildPlanStats(run)
     const totalQuota = planStats.reduce((s, p) => s + p.initial, 0)
     const totalAdmitted = run._sim.admissions.length
@@ -1023,7 +1017,7 @@ export async function mockRequest(config) {
 
   const schoolsResMatch = url.match(/^\/results\/(\d+)\/schools$/)
   if (schoolsResMatch) {
-    const run = getRunOrLatest(schoolsResMatch[1])
+    const run = getRun(schoolsResMatch[1])
     let rows = buildSchoolStats(run)
     if (params.school_id) rows = rows.filter((r) => r.school_id === Number(params.school_id))
     return { items: rows, total: rows.length }
@@ -1031,7 +1025,7 @@ export async function mockRequest(config) {
 
   const juniorsResMatch = url.match(/^\/results\/(\d+)\/juniors$/)
   if (juniorsResMatch) {
-    const run = getRunOrLatest(juniorsResMatch[1])
+    const run = getRun(juniorsResMatch[1])
     let rows = buildJuniorStats(run)
     if (params.junior_id) rows = rows.filter((r) => r.junior_id === Number(params.junior_id))
     return { items: rows, total: rows.length }
@@ -1039,7 +1033,7 @@ export async function mockRequest(config) {
 
   const plansMatch = url.match(/^\/results\/(\d+)\/plans$/)
   if (plansMatch) {
-    const run = getRunOrLatest(plansMatch[1])
+    const run = getRun(plansMatch[1])
     let rows = buildPlanStats(run)
     if (params.batch) rows = rows.filter((r) => r.batch === Number(params.batch))
     if (params.school_id) rows = rows.filter((r) => r.school_id === Number(params.school_id))
@@ -1048,11 +1042,16 @@ export async function mockRequest(config) {
 
   const candsMatch = url.match(/^\/results\/(\d+)\/candidates$/)
   if (candsMatch) {
-    const run = getRunOrLatest(candsMatch[1])
+    const run = getRun(candsMatch[1])
     const { admissions, logs, schoolMap } = run._sim
+    const byCandidate = new Map(admissions.map((a) => [a.candidate_id, a]))
+    const skipped = new Map()
+    for (const log of logs) {
+      if (log.action === 'SKIP') skipped.set(log.candidate_id, log.reason_code)
+    }
+    const pending = new Set(run._snapshot.volunteers.filter((v) => v.batch > run.target_batch).map((v) => v.candidate_id))
     let rows = run._snapshot.candidates.map((c) => {
-      const adm = admissions.find((a) => a.candidate_id === c.id)
-      const lastSkip = [...logs].reverse().find((l) => l.candidate_id === c.id && l.action === 'SKIP')
+      const adm = byCandidate.get(c.id)
       return {
         ...c,
         junior_name: schoolMap[c.junior_id]?.name,
@@ -1063,7 +1062,7 @@ export async function mockRequest(config) {
         admit_vol_seq: adm?.vol_seq || null,
         admit_plan_scope: adm?.plan_scope || null,
         admit_ref_plan_id: adm?.ref_plan_id || null,
-        reason_code: adm ? null : lastSkip?.reason_code || 'NO_VOLUNTEER'
+        reason_code: adm ? null : skipped.get(c.id) || (pending.has(c.id) ? 'PENDING' : 'NO_VOLUNTEER')
       }
     })
     if (params.junior_id) rows = rows.filter((r) => r.junior_id === Number(params.junior_id))
@@ -1086,7 +1085,7 @@ export async function mockRequest(config) {
 
   const traceMatch = url.match(/^\/results\/(\d+)\/candidate\/(\d+)$/)
   if (traceMatch) {
-    const run = getRunOrLatest(traceMatch[1])
+    const run = getRun(traceMatch[1])
     const candId = Number(traceMatch[2])
     const cand = run._sim.candMap[candId]
     const adm = run._sim.admissions.find((a) => a.candidate_id === candId)
@@ -1113,7 +1112,7 @@ export async function mockRequest(config) {
 
   const exportMatch = url.match(/^\/export\/(\d+)$/)
   if (exportMatch) {
-    const run = getRunOrLatest(exportMatch[1])
+    const run = getRun(exportMatch[1])
     const header = 'exam_no,name,total_score,batch,school,vol_seq\n'
     const lines = run._sim.admissions.map((a) => {
       const c = run._sim.candMap[a.candidate_id]
@@ -1125,7 +1124,7 @@ export async function mockRequest(config) {
 
   // 高分滑档 A/B 对照（基于指定 run_id 快照与规则参数）
   if (url === '/cases/compare' && method === 'POST') {
-    const baseRun = data?.run_id ? getRunOrLatest(data.run_id) : db.runs[0]
+    const baseRun = data?.run_id ? getRun(data.run_id) : db.runs[0]
     const snapA = baseRun ? clone(baseRun._snapshot) : currentSnapshot()
     const ruleParams = baseRun?.rule_params || {
       line_min: 492,
@@ -1137,11 +1136,12 @@ export async function mockRequest(config) {
     const simA = executeSimulation(snapA, ruleParams, 4)
 
     const candId = Number(data?.candidate_id)
+    if (!simA.candMap[candId]) fail('candidate_id', 'INVALID_CANDIDATE', '该运行快照中没有此考生')
     const snapB = clone(snapA)
     snapB.volunteers = snapB.volunteers.filter((v) => v.candidate_id !== candId)
     for (const v of data?.adjusted_volunteers || []) {
       snapB.volunteers.push({
-        id: ++db.nextId,
+        id: -(snapB.volunteers.length + 1),
         year: 2026,
         candidate_id: candId,
         batch: Number(v.batch),
@@ -1151,10 +1151,18 @@ export async function mockRequest(config) {
     }
     const simB = executeSimulation(snapB, ruleParams, 4)
 
+    function indexOutcomes(sim) {
+      const admitted = new Map(sim.admissions.map((a) => [a.candidate_id, a]))
+      const reasons = new Map()
+      for (const log of sim.logs) {
+        if (log.action === 'SKIP') reasons.set(log.candidate_id, log.reason_code)
+      }
+      return { admitted, reasons }
+    }
+    const results = new Map([[simA, indexOutcomes(simA)], [simB, indexOutcomes(simB)]])
     const formatCandOutcome = (sim, id) => {
-      const adm = sim.admissions.find((a) => a.candidate_id === id)
+      const adm = results.get(sim).admitted.get(id)
       const c = sim.candMap[id]
-      const lastSkip = [...sim.logs].reverse().find((l) => l.candidate_id === id && l.action === 'SKIP')
       return {
         candidate_id: id,
         exam_no: c?.exam_no || '',
@@ -1164,7 +1172,7 @@ export async function mockRequest(config) {
         batch: adm?.batch || null,
         school_name: adm ? sim.schoolMap[adm.school_id]?.name : '未录取',
         vol_seq: adm?.vol_seq || null,
-        reason_code: adm ? null : lastSkip?.reason_code || 'NO_VOLUNTEER'
+        reason_code: adm ? null : results.get(sim).reasons.get(id) || 'NO_VOLUNTEER'
       }
     }
 
@@ -1194,12 +1202,15 @@ export async function mockRequest(config) {
           before,
           after,
           changed,
-          change_type: changeType,
-          logs_before: extractLogs(simA, c.id),
-          logs_after: extractLogs(simB, c.id)
+          change_type: changeType
         }
       })
       .filter((d) => d.candidate_id === candId || d.changed)
+      .map((d) => ({
+        ...d,
+        logs_before: extractLogs(simA, d.candidate_id),
+        logs_after: extractLogs(simB, d.candidate_id)
+      }))
 
     return {
       run_id: baseRun?.id || null,

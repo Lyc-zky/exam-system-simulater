@@ -16,7 +16,9 @@ fi
 
 echo "[2/2] 启动前端服务..."
 cd "$ROOT_DIR/frontend"
-if [ ! -d node_modules ]; then
+if [ ! -f node_modules/vite/package.json ] ||
+   [ ! -f node_modules/papaparse/package.json ] ||
+   [ ! -f node_modules/read-excel-file/package.json ]; then
   npm install
 fi
 echo "前端地址: http://localhost:5173"
