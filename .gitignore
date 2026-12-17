@@ -19,6 +19,7 @@ coverage/
 .env.*
 *.sqlite3
 *.db
+*.lnk
 snapshots/
 数据输出/
 
