@@ -1,0 +1,37 @@
+# golden-frozen 交叉确认记录（Issue #4 整改）
+
+任务书要求：改动 `engine/` 或 `tests/golden/` 须**成员 1 与成员 3 交叉确认**。
+Issue #4 要求：黄金用例补正后**单独打 golden-frozen 标签并留存交叉确认记录**。
+
+## 1. 本轮 golden 补正（按 Issue #4）
+
+| 文件 | 改动 | 依据 |
+|---|---|---|
+| `T05.json` | `dataset_ops` 增 3 条（c3、c4 的第1批第1志愿；qualification #3 由赵阳(16) 改为周悦(4)）；`assert_logs` 增 c3 `NO_QUALIFICATION`、c4 `RANK_INSUFFICIENT`；title 同步 | 补齐 T05 自招 NO_QUALIFICATION 与 RANK_INSUFFICIENT 分支 |
+| `T13.json` + `t13_cross_band_volunteer.json` | 新增：跨梯度多志愿优先（高梯度第 6 志愿先于低梯度第 1 志愿） | 缺失场景 |
+| `T14.json` | 新增：统计口径（最低录取分 ≠ 末位考生；无人录取返回「无」） | 缺失场景 |
+| `index.json` | 场景索引追加 T13、T14 | — |
+| `docs/manual_dry_run.md` §3.2 | 只改正文字推演：黄涛 671 属第 3 档 `[632,672)`；H4 先录第1志愿刘晴(632) 再录第2志愿黄涛(671) | 推演笔误，期望数值不变 |
+
+**未改**的期望：T01–T04、T06–T12 的 admissions / transfers / 数值型期望逐条复核，未做改动。
+T05 的原录取名单、结转等期望文字不变，仅增补分支断言。
+
+## 2. 验证
+
+- `python -m pytest backend/tests -q` → **60 passed**（golden 37 + invariants 19 + cases_ab 4）
+- goldens：14 个场景（T01–T14）+ 3 个数据集（small_dataset、t10_volunteer_order、t13_cross_band_volunteer）
+- 新增固定断言：400 人比例切分 40 / 200 / 160；续跑 `RULES_CHANGED` / `INVALID_BATCH`；统计口径；validation 的 row/entity/id；防重结转。
+
+## 3. 交叉确认
+
+| 角色 | 确认内容 | 状态 | 日期 |
+|---|---|---|---|
+| 成员 3（测试与报告） | 上述 golden 补正、手工推演修正与 60 项测试结果已本人核对 | ✅ 已确认 | 2026-12-18 |
+| 成员 1（规则引擎） | 复核接管 `backend/app/engine/`、补齐 `docs/rules.md`，并确认本记录所列 golden 补正 | ⏳ 待确认 | — |
+
+## 4. golden-frozen 标签
+
+- 第一版：fork `peng262/exam-system-simulater` 的 `golden-frozen` @ `88d0ed8`（2026-12-17，PR #3 合并前）。
+- **补正后需重新打**：待成员 1 确认本记录并合并 `feat/member3-fix-pr3` 到 `dev` 后，
+  在补正后的 golden 提交上**单独**打 `golden-frozen` 标签（由成员 1 / 维护者执行）。
+  在此之前旧标签不覆盖新补正，避免混淆。
