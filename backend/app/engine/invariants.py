@@ -55,7 +55,17 @@ def check_invariants(sim):
         p['initial'] + p['transferred_in'] - p['transferred_out'] == p['admitted'] + p['remain']
         for p in plan_states)
 
-    stats_ok = sum(p['admitted'] for p in plan_states) == len(admissions)
+    # 第 5 条「账实一致」补全：汇总录取数 == 明细条数；
+    # 余额（remain 合计）== 有效名额 − 转出 − 已录；未录取人数 == 考生总数 − 录取明细条数。
+    total_admitted = sum(p['admitted'] for p in plan_states)
+    total_remain = sum(p['remain'] for p in plan_states)
+    total_effective = sum(p['effective'] for p in plan_states)
+    total_out = sum(p['transferred_out'] for p in plan_states)
+    admitted_ids = {a['candidate_id'] for a in admissions}
+    unadmitted = sum(1 for c in snapshot['candidates'] if c['id'] not in admitted_ids)
+    stats_ok = (total_admitted == len(admissions)
+                and total_remain == total_effective - total_out - total_admitted
+                and unadmitted == len(snapshot['candidates']) - len(admissions))
 
     return {
         'unique_admission': unique_ok,
