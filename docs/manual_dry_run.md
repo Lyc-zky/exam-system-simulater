@@ -1,4 +1,4 @@
-# 手工推演记录（docs/manual_dry_run.md）
+# 手工推演记录
 
 > **推演先于编码**：本文所有结果在引擎 Python 实现之前，按任务规则对 `small_dataset.json` 逐轮手工算出；
 > 期望值写入 `backend/tests/golden/T01~T14.json`（golden-frozen）后，才用 `pytest` 与引擎结果比对。
