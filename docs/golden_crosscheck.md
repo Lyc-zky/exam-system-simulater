@@ -1,4 +1,4 @@
-# golden-frozen 交叉确认记录（Issue #4 整改）
+# golden-frozen 交叉确认记录
 
 任务书要求：改动 `engine/` 或 `tests/golden/` 须**成员 1 与成员 3 交叉确认**。
 Issue #4 要求：黄金用例补正后**单独打 golden-frozen 标签并留存交叉确认记录**。
