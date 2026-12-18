@@ -1,6 +1,6 @@
 """投档引擎入口：完整运行与按批运行。纯函数式，不依赖数据库。"""
 from .bands import build_gradient_bands, calc_auto_g1
-from .validation import validate_data, reject_issues
+from .validation import validate_data, reject_issues, ValidationError
 from .batch1 import run_batch1
 from .batch234 import run_batch234
 from .rollover import apply_init_adjust
@@ -128,12 +128,48 @@ class Sim:
         self.admissions.append(rec)
 
 
+def _run_issue(field, code, message):
+    return ValidationError([{'row': 0, 'entity': 'run', 'id': None, 'field': field,
+                             'code': code, 'message': message}])
+
+
+def _check_batch_transition(prev_state, target_batch):
+    """拦截越界、跳批、回退批次以及对已完成运行的续跑。"""
+    if isinstance(target_batch, bool) or not isinstance(target_batch, int) or not 1 <= target_batch <= 4:
+        raise _run_issue('target_batch', 'INVALID_BATCH', 'target_batch 须为 1~4 的整数')
+    if prev_state is None:
+        # 全新运行只允许「按批从第 1 批开始」或 FULL（target_batch=4 一次跑完）
+        if target_batch not in (1, 4):
+            raise _run_issue('target_batch', 'INVALID_BATCH', '首次运行只能从第 1 批开始，或 FULL 完整运行')
+        return
+    done = prev_state.get('completed_batch', 0)
+    if done >= 4:
+        raise _run_issue('target_batch', 'INVALID_BATCH', '该运行已完成第 4 批，不能续跑')
+    if target_batch != done + 1:
+        raise _run_issue('target_batch', 'INVALID_BATCH',
+                         '续跑只能执行已完成批次的下一批（禁止跳批与回退）')
+
+
 def run_batches(snapshot, raw_rule_params=None, target_batch=4, prev_state=None):
-    """执行投档：prev_state 为空时从第一批开始；否则从已完成批次的下一批续跑。"""
-    rule_params = resolve_rule_params(snapshot, raw_rule_params if raw_rule_params is not None
-                                      else (prev_state or {}).get('rule_params'))
+    """执行投档：prev_state 为空时从第一批开始；否则从已完成批次的下一批续跑。
+
+    续跑校验：
+    - target_batch 只能等于父状态 completed_batch + 1，且父状态未完成；
+    - 续跑时如传了 raw_rule_params，解析后必须与父运行规则完全一致，否则 RULES_CHANGED。
+    """
+    _check_batch_transition(prev_state, target_batch)
+
     if prev_state is not None:
-        rule_params = resolve_rule_params(snapshot, prev_state['rule_params'])
+        parent_rules = prev_state['rule_params']
+        if raw_rule_params is not None:
+            candidate = resolve_rule_params(snapshot, raw_rule_params)
+            if candidate != parent_rules:
+                raise _run_issue('rule_params', 'RULES_CHANGED',
+                                 '续跑不得修改规则参数：与父运行不一致')
+        rule_params = resolve_rule_params(snapshot, parent_rules)
+    else:
+        rule_params = resolve_rule_params(snapshot, raw_rule_params)
+
     report = validate_data(snapshot, rule_params)
     reject_issues(report['issues'])
 
