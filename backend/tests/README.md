@@ -1,4 +1,4 @@
-# backend/tests 说明（成员 3）
+# backend/tests 说明
 
 ## 运行
 
