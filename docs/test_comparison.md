@@ -1,4 +1,4 @@
-# 预期与实际对照表（docs/test_comparison.md）
+# 预期与实际对照表
 
 > 测试对象：`backend/app/engine`（Python 投档引擎，规则移植自 `frontend/src/api/mock.js`）
 > 期望来源：`docs/manual_dry_run.md` 的人工推演 + `backend/tests/golden/T01~T14.json`（golden-frozen）
