@@ -22,13 +22,13 @@
 
 > **成员 3 的负责范围是「测试与报告」**：`backend/tests/`、`docs/`（小数据集、人工推演与 T01–T14 黄金用例、自动化回归、滑档 A/B、异常测试与对照表、设计报告）；其余章节为汇总各成员模块内容（统稿）。
 
-**已实现基本功能**：四批（自主招生、名额分配、第三批统招、第四批统招）投档模拟；梯度带、控制线、同分序号、名额隔离、余额结转；录取名单、计划完成、结转流水、考生轨迹与统计查询；高分滑档 A/B 对照；四类数据导入与固定 seed 生成；结果导出。
+**已实现基本功能**：四批（自主招生、名额分配、第三批统招、第四批统招）投档模拟；梯度带、控制线、同分序号、名额隔离、余额结转；录取名单、计划完成、结转流水、考生轨迹与统计查询；高分滑档 A/B 对照；6 类基础数据导入与固定 seed 生成；结果导出。
 
-**额外实现功能（扩展功能）**：五条系统不变量自动校验（唯一录取、不超名额、资格合规、名额守恒、账实一致）；T01–T14 黄金用例回归与 60 项 pytest；统计口径（最低录取分、末位考生总分/志愿号/同分序号，无人录取返回「无」）；续跑规则变更/跳批拦截；结转防重校验；前端 Mock 演示引擎可离线演示。
+**额外实现功能（扩展功能）**：五条系统不变量自动校验（唯一录取、不超名额、资格合规、名额守恒、账实一致）；T01–T14 黄金用例回归与 106 项后端 pytest；统计口径（最低录取分、末位考生总分/志愿号/同分序号，无人录取返回「无」）；计划切分生产实现（10%/50%/40%，向下取整）；续跑规则变更/跳批/快照版本拦截；结转防重校验；前端 Mock 演示引擎可离线演示。
 
-**学生自评主要亮点**：规则引擎为纯函数、可重复运行（同参数两次 FULL 与逐批 1→4 结果完全一致）；黄金期望来自人工推演并冻结（golden-frozen），不以程序输出反填期望；不变量在 6 组规则变体下恒成立。
+**学生自评主要亮点**：规则引擎为纯函数、可重复运行（同参数两次 FULL 与逐批 1→4 结果完全一致）；黄金期望来自人工推演并冻结（golden-frozen），不以程序输出反填期望；不变量在 6 组规则变体下恒成立；引擎按梯度/志愿/计划池分桶索引，保持投档顺序与日志语义不变。
 
-**学生自评主要缺陷**：后端 api / models / services / data_io 仍为骨架，前端 4 页尚未接入真实接口；界面截图待补；`backend/app/engine/` 为成员 3 移植的 Python 参考实现，尚待成员 1 复核接管并补齐 `docs/rules.md`；成员 4 的 data_io 压测与全异常脏数据样例待接入。
+**学生自评主要缺陷**：成员 4 的 `data_io` 导入/生成/压测与全异常脏数据样例待接入；界面截图待补；15 万考生规模仅在离线基准中验证，未纳入默认演示流程。
 
 ---
 
@@ -109,29 +109,32 @@ docs/       设计、推演、对照、部署、演示文档
 
 **分层原则**：录取逻辑仅存在于 `backend/app/engine/`；`api/` 与 `services/` 不写投档判断。引擎为纯函数：`run_full(snapshot, rule_params)` → `{admissions, logs, transfers, plan_states, invariants, ...}`，不依赖数据库。
 
-### 4.2 engine 模块（成员 1 规则引擎；本轮由成员 3 移植参考实现）
+### 4.2 engine 模块（成员 1 规则引擎）
 
 | 文件 | 职责 |
 |---|---|
 | `bands.py` | `build_gradient_bands(g1, delta, l)`、`calc_auto_g1`（前 10% 自动 G1）、`band_of` |
+| `plan_split.py` | `split_total_quota`：总计划按 10% / 50% / 余额切分，向下取整，第四批不切前两批 |
 | `batch1.py` | 第一批自招：资格 / 控制线 / 排名 |
-| `batch234.py` | 第二～四批：梯度→志愿→总分排序；第二批名额隔离 |
+| `batch234.py` | 第二～四批：梯度→志愿→总分排序；第二批名额隔离；按档/志愿/计划池分桶索引 |
 | `rollover.py` | INIT_ADJUST / BATCH1_ROLLOVER / BATCH2_ROLLOVER；显式防重结转校验 |
 | `invariants.py` | 五条不变量断言（含余额与未录取人数核对） |
-| `runner.py` | `run_full` / `run_batches`（续跑与批次校验） |
+| `runner.py` | `run_full` / `run_batches`（参数解析、续跑与批次校验、快照 `data_version`） |
 | `validation.py` | 基础数据与规则校验（issue 带 row / entity / id 定位） |
 | `results.py` | 考生级结果与原因码派生（PENDING / NO_VOLUNTEER 等） |
 | `stats.py` | 统计口径：最低录取分、末位考生（总分、志愿号、同分序号） |
 
 ### 4.3 梯度带与投档算法（默认参数 L=492, G1=712, Δ=40）
 
+- 计划切分：`split_total_quota(T, unified_batch, self_recruit, quota_enabled)` 按 10% / 50% / 余额切分并向下取整，400→40/200/160、405→40/202/163；第四批返回 `(0, 0, T)`。完整规则见 `docs/rules.md`。
 - 梯度带：`[712,∞) [672,712) [632,672) [592,632) [552,592) [512,552) [492,512)`
   `=G1` 归第 1 档、`G1−1` 归第 2 档、末档下界为 L、`L−1` 为 BELOW_L。
 - 第一批：资格 PASS → 总分 ≥ L → 达计划控制线 → 校内考核排名升序录至满额；无资格 NO_QUALIFICATION、未达线 BELOW_CONTROL、排名靠后 RANK_INSUFFICIENT。
-- 第二～四批：外层固定为「梯度带 → 志愿序 → 计划池」；第二批额外按 junior 隔离名额（无名额 NOT_IN_POOL）。同分排序 `key=(-total_score, tie_seq)`。T13 验证「跨梯度多志愿优先」：高梯度第 6 志愿早于低梯度第 1 志愿。
-- 结转：批末先 BATCH1 后 BATCH2，目标为本校 batch=3 的 PLAN 状态；初始化对「第二批总额 − 已分配」执行 INIT_ADJUST；`transferred_out` 非 0 或同源同因重复时 `_assert_transfer_allowed` 报错。
+- 第二～四批：外层固定为「梯度带 → 志愿序 → 计划池」；第二批额外按 junior 隔离名额（无名额 NOT_IN_POOL）。同分排序 `key=(-total_score, tie_seq)`。T13 验证「跨梯度多志愿优先」：高梯度第 6 志愿早于低梯度第 1 志愿。实现先按 `(band, vol, plan)` 分桶排序再按同一顺序消费，避免逐计划扫描全体考生。
+- 结转：批末先 BATCH1 后 BATCH2，目标为本校 batch=3 的 PLAN 状态；初始化对「第二批总额 − 已分配」执行 INIT_ADJUST；`transferred_out` 非 0 或同源同因重复时 `_assert_transfer_allowed` 报错，流水键集合保证 O(1) 防重。
 - 五条不变量：`unique_admission`、`no_over_capacity`、`valid_admission`、`plan_conservation`、`stats_consistent`（admitted 合计 == 明细条数；remain 合计 == effective − out − admitted；未录取人数 == 考生数 − 录取数）。
-- 续跑校验：全新 BATCH 只能从第 1 批开始（或 FULL 一次跑完）；续跑只能执行 `completed_batch + 1`；越界/跳批/回退/对已完成运行续跑 → `ValidationError(INVALID_BATCH)`；续跑改规则参数 → `ValidationError(RULES_CHANGED)`。
+- 续跑校验：全新 BATCH 只能从第 1 批开始（或 FULL 一次跑完）；续跑只能执行 `completed_batch + 1`；越界/跳批/回退/对已完成运行续跑 → `ValidationError(INVALID_BATCH)`；续跑改规则参数 → `ValidationError(RULES_CHANGED)`；快照 `data_version` 与父状态不一致 → `DATA_VERSION_MISMATCH`；非法规则参数统一转 `ValidationError`。
+- 日志与统计：ADMIT/SKIP 全量记录批次、档位、志愿、计划、余额；最低录取分与末位考生分别按 `min(score)` 与 `max(admit_order)` 计算，无人录取返回「无」。
 
 ### 4.4 数据模型与接口设计（成员 2）
 
@@ -157,9 +160,9 @@ docs/       设计、推演、对照、部署、演示文档
 - **策略**：先人工推演 → 冻结黄金期望（golden-frozen）→ 引擎对齐实现 → pytest 回归。不一致先查 `docs/manual_dry_run.md`，禁止用程序输出反填期望。
 - **小数据集**：`backend/tests/golden/small_dataset.json`：2 初中（J1/J2）、4 高中（H1 三批全流程、H2 三批纯统招、H3 四批统招、H4 三批无自招）、16 考生、7 计划、4 条名额分配、3 条资格、20 条志愿。
 - **黄金场景 T01–T14**：T01 基准全流程；T02 梯度边界；T03 控制线边界；T04 同分序号；T05 第一批自招（含 NO_QUALIFICATION / RANK_INSUFFICIENT）；T06 名额隔离 + INIT_ADJUST；T07/T08 第一批/第二批余额结转；T09 空志愿与待定；T10 志愿序；T11 异常拦截（10 条脏数据）；T12 可重复运行；T13 跨梯度多志愿优先；T14 统计口径。
-- **自动化回归**：`test_engine_golden.py` 37 项；`test_invariants.py` 19 项（5 条不变量、边界分数 =L/L-1/=G1/G1-1、名额隔离、幂等结转、可重复运行、规则变体、400 人比例切分 40/200/160、续跑/批次校验、统计口径、issue 定位、防重结转）；`test_cases_ab.py` 4 项（两个高分滑档 A/B 案例）。
+- **自动化回归**：`test_engine_golden.py` 37 项；`test_invariants.py` 19 项（5 条不变量、边界分数 =L/L-1/=G1/G1-1、名额隔离、幂等结转、可重复运行、规则变体、400 人比例切分 40/200/160、续跑/批次校验、统计口径、issue 定位、防重结转）；`test_cases_ab.py` 4 项（两个高分滑档 A/B 案例）；`test_plan_split.py` 19 项（400/405 比例切分、非整除 floor、第四批不切）；`test_engine_guards.py` 11 项（非法参数统一 ValidationError、`data_version` 与续跑快照一致性）；其余为 API/迁移/快照/CRUD 集成测试。
 - **前端测试**：`frontend/tests/admission.test.js` 12 项（node:test）。
-- **结果**：`python -m pytest backend/tests -q` → **60 passed**（37 + 19 + 4）。不变量在 6 组规则变体下恒成立；最低录取分 711 ≠ 末位考生 718（H1）的统计口径由 T14 断言。
+- **结果**：`python -m pytest backend/tests -q` → **106 passed**。不变量在 6 组规则变体下恒成立；最低录取分 711 ≠ 末位考生 718（H1）、最低 632 ≠ 末位 671（PLAN#6）的统计口径由 T14 断言。
 
 ### 5.3 部署与运行
 
@@ -172,8 +175,4 @@ docs/       设计、推演、对照、部署、演示文档
 - **测试先行**：先按规则手工推演、冻结黄金期望，再让实现对齐；出现不一致先查推演是否正确，不用程序输出反填期望。
 - **规则隔离**：录取逻辑只在 `backend/app/engine/`，纯函数、无数据库依赖，便于回归与复用。
 - **团队协作**：分支按 `main ← dev ← feat/<成员>-<模块>`，PR 评审；`engine/` 与 `tests/golden/` 的改动须成员 1 与成员 3 交叉确认。
-- **不足与改进**：后端接口层与数据层仍待成员 2、4 完成；界面截图与模板终稿待统稿；跨语言口径（Python 参考实现与前端 mock）只验证到测试覆盖的场景。
-
----
-
-**附录：Issue #4 整改（摘要）**：手工推演第 3 档/录取顺序修正；400 人比例切分（40/200/160）；新增 T13、T14；T05 补 NO_QUALIFICATION / RANK_INSUFFICIENT；runner 续跑与批次校验；validation issue 定位（row/entity/id）；invariants 第 5 条补全；rollover 防重结转；公开文档脱敏；删除重复 `small16.json`；精简标题后缀。
+- **不足与改进**：成员 4 的 `data_io` 导入/生成/压测与全异常脏数据样例待接入；界面截图与模板终稿待统稿；跨语言口径（Python 引擎与前端 mock）只验证到测试覆盖的场景；15 万考生规模仅做离线基准，未纳入默认演示流程。

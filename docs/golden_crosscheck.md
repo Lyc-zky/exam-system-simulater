@@ -18,7 +18,7 @@ T05 的原录取名单、结转等期望文字不变，仅增补分支断言。
 
 ## 2. 验证
 
-- `python -m pytest backend/tests -q` → **60 passed**（golden 37 + invariants 19 + cases_ab 4）
+- 成员 3 交付时验证：`python -m pytest backend/tests -q` → **60 passed**（golden 37 + invariants 19 + cases_ab 4）；成员 1 接管后的当前总数见第 4 节 **106 passed**
 - goldens：14 个场景（T01–T14）+ 3 个数据集（small_dataset、t10_volunteer_order、t13_cross_band_volunteer）
 - 新增固定断言：400 人比例切分 40 / 200 / 160；续跑 `RULES_CHANGED` / `INVALID_BATCH`；统计口径；validation 的 row/entity/id；防重结转。
 
@@ -27,11 +27,23 @@ T05 的原录取名单、结转等期望文字不变，仅增补分支断言。
 | 角色 | 确认内容 | 状态 | 日期 |
 |---|---|---|---|
 | 成员 3（测试与报告） | 上述 golden 补正、手工推演修正与 60 项测试结果已本人核对 | ✅ 已确认 | 2026-12-18 |
-| 成员 1（规则引擎） | 复核接管 `backend/app/engine/`、补齐 `docs/rules.md`，并确认本记录所列 golden 补正 | ⏳ 待确认 | — |
+| 成员 1（规则引擎） | 复核接管 `backend/app/engine/`、补齐 `docs/rules.md`，并确认本记录所列 golden 补正 | ✅ 已确认 | 2026-12-19 |
 
-## 4. golden-frozen 标签
+## 4. 成员 1 接管复核（2026-12-19）
+
+- 逐条核对 `docs/manual_dry_run.md` 与 T01–T14 黄金期望：梯度边界、同分序号、名额隔离、
+  第一批结转、第二批结转与 `INIT_ADJUST` 口径均一致。
+- 复核 `backend/app/engine/` 全部模块，补齐 `docs/rules.md`；确认 T05 的
+  `NO_QUALIFICATION` / `RANK_INSUFFICIENT`、T13 跨梯度多志愿优先、T14 统计口径期望。
+- 按 Issue #6 补 T14 的 `PLAN #6`（H4 第三批统招）断言：最低录取分 632（刘晴）≠
+  末位考生 671（黄涛，`vol_seq=2`）；该期望来自既有手工推演，不使用程序输出反填。
+- 补齐计划切分生产实现 `plan_split.py`（400→40/200/160、405→40/202/163、第四批不切）
+  与规则参数/续跑快照校验；引擎索引重构后用 16 人与 2000 人数据集逐字节比对，
+  新旧实现的录取、计划状态、结转、日志完全一致。
+- 验证：`python -m pytest backend/tests -q` → **106 passed**（T14 补断言后仍全部通过）。
+
+## 5. golden-frozen 标签
 
 - 第一版：fork `peng262/exam-system-simulater` 的 `golden-frozen` @ `88d0ed8`（2026-12-17，PR #3 合并前）。
-- **补正后需重新打**：待成员 1 确认本记录并合并 `feat/member3-fix-pr3` 到 `dev` 后，
-  在补正后的 golden 提交上**单独**打 `golden-frozen` 标签（由成员 1 / 维护者执行）。
-  在此之前旧标签不覆盖新补正，避免混淆。
+- 补正后的 golden 已由成员 1、成员 3 交叉确认；合并到 `dev` 后在当前 golden 提交上
+  **重新打** `golden-frozen` 标签，旧标签不覆盖新补正，避免混淆。

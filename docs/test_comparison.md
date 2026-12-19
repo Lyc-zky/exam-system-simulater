@@ -1,6 +1,6 @@
 # 预期与实际对照表
 
-> 测试对象：`backend/app/engine`（Python 投档引擎，规则移植自 `frontend/src/api/mock.js`）
+> 测试对象：`backend/app/engine`（Python 投档引擎；成员 1 复核接管，规则见 `docs/rules.md`）
 > 期望来源：`docs/manual_dry_run.md` 的人工推演 + `backend/tests/golden/T01~T14.json`（golden-frozen）
 > 实际来源：`python -m pytest backend/tests -v` 的真实运行结果
 
@@ -8,12 +8,12 @@
 
 | 项目 | 数值 |
 |---|---|
-| 测试文件 | 3 个（test_engine_golden.py / test_invariants.py / test_cases_ab.py） |
-| 用例总数 | **60**（golden 37 + invariants 19 + cases_ab 4） |
-| 通过 | **60** |
+| 测试文件 | 后端 `tests/` 全部（核心引擎 3 个 + 计划切分/续跑守卫 + API/迁移/快照） |
+| 用例总数 | **106**（核心引擎 60 + 计划切分 19 + 参数/续跑守卫 11 + API/迁移/快照 16） |
+| 通过 | **106** |
 | 失败 | 0 |
 | 运行命令 | `python -m pytest backend/tests -q` |
-| 运行结果 | `60 passed` |
+| 运行结果 | `106 passed` |
 | 前端 | `frontend/tests/admission.test.js` 12 项 |
 
 ## 2. 14 个黄金场景：预期 vs 实际
@@ -33,7 +33,7 @@
 | T11 | 异常拦截 | 10 条脏数据各命中对应错误码 | 10/10 命中（见下表） | ✅ 一致 |
 | T12 | 可重复运行 | 两次 FULL 一致；逐批 == FULL | admissions/transfers/plan_states/logs 全部一致 | ✅ 一致 |
 | T13 | 跨梯度多志愿优先 | 甲 720 第 1~6 志愿、乙 690 第 1 志愿都为 S6；甲在梯度带1 的第 6 志愿先录，乙在梯度带2 第 1 志愿 QUOTA_FULL | 甲 ADMIT band1 vol_seq=6，乙 SKIP QUOTA_FULL band2 vol_seq=1 | ✅ 一致 |
-| T14 | 统计口径 | H1 最低录取分 711（张敏）≠ 末位考生 718（高远，vol_seq 1，tie_seq 1）；QUOTA_ALLOC q4 无录取 → 最低录取分「无」、末位考生 null | 一致 | ✅ 一致 |
+| T14 | 统计口径 | H1 最低录取分 711（张敏）≠ 末位考生 718（高远，vol_seq 1，tie_seq 1）；PLAN#6 最低 632（刘晴）≠ 末位 671（黄涛，vol_seq 2）；QUOTA_ALLOC q4 无录取 → 最低录取分「无」、末位考生 null | 一致 | ✅ 一致 |
 
 ## 3. T11 脏数据异常拦截明细（10/10）
 

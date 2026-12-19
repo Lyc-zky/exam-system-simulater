@@ -38,12 +38,13 @@
 - `test_cases_ab.py`（4 项）：两个高分滑档案例的 A/B 对照
   （① 同梯度低分第 1 志愿先录取导致高分第 2 志愿滑档；② 高分无保底全批滑档，补第四批志愿后录取）。
 
-### 4. Python 引擎参考实现（配合成员 1 / 为使测试可运行）
+### 4. Python 引擎初始移植（后由成员 1 复核接管）
 
 为使黄金用例与不变量测试可执行，将 `frontend/src/api/mock.js` 的投档规则
 逐条移植为 Python：`bands.py`、`batch1.py`、`batch234.py`、`rollover.py`、`invariants.py`、`runner.py`、
 `validation.py`、`results.py`、`stats.py`。移植后与手工推演逐项核对，**60 项 pytest 全部通过**。
-按 Issue #4：引擎交由成员 1 复核接管并补齐 `docs/rules.md`。
+按 Issue #4：引擎已交由成员 1 复核接管并补齐 `docs/rules.md`；成员 1 补充计划切分与续跑守卫后，
+当前分支为 **106 passed**。
 
 ### 5. 异常测试与对照表
 
@@ -70,9 +71,9 @@
 | `backend/tests/test_engine_golden.py` | 黄金用例回归 |
 | `backend/tests/test_invariants.py` | 不变量/边界/压测/续跑/统计 |
 | `backend/tests/test_cases_ab.py` | 滑档 A/B 案例 |
-| `backend/app/engine/*.py` | Python 引擎参考实现 |
+| `backend/app/engine/*.py` | Python 引擎（初始移植，成员 1 复核接管） |
 
 ## 三、自评
 
 - 测试先行：先人工推演再冻结黄金，最后让实现对齐，不拿程序输出当期望值。
-- 结果：60 项后端测试全通过；5 条不变量在 6 组规则变体下恒成立。
+- 结果：当前分支 106 项后端测试全通过（成员 3 交付的 60 项核心用例全部保留）；5 条不变量在 6 组规则变体下恒成立。
