@@ -6,7 +6,7 @@ from .bands import build_gradient_bands, calc_auto_g1
 from .validation import validate_data, reject_issues, ValidationError
 from .batch1 import run_batch1
 from .batch234 import run_batch234
-from .rollover import apply_init_adjust
+from .rollover import apply_init_adjust, TransferError
 from .invariants import check_invariants
 
 DEFAULT_RULE_PARAMS = {
@@ -57,16 +57,21 @@ def resolve_rule_params(snapshot, raw=None):
 
 
 def compute_data_version(snapshot):
-    """快照规范化序列化后的 SHA-256，用于续跑一致性校验。"""
-    payload = json.dumps(snapshot, sort_keys=True, ensure_ascii=False,
+    """业务数据规范化序列化后的 SHA-256。
+
+    忽略调用方自带的顶层 data_version 字段，避免版本号被原样保留时
+    掩盖成绩或志愿的修改。
+    """
+    business = snapshot
+    if isinstance(snapshot, dict):
+        business = dict(snapshot)
+        business.pop('data_version', None)
+    payload = json.dumps(business, sort_keys=True, ensure_ascii=False,
                          separators=(',', ':'))
     return hashlib.sha256(payload.encode('utf-8')).hexdigest()
 
 
 def snapshot_data_version(snapshot):
-    explicit = snapshot.get('data_version') if isinstance(snapshot, dict) else None
-    if isinstance(explicit, str) and explicit:
-        return explicit
     return compute_data_version(snapshot)
 
 
@@ -99,8 +104,11 @@ class Sim:
             self.completed_batch = 0
 
         self.admitted = {a['candidate_id'] for a in self.admissions}
-        self.transfer_keys = {(t['reason'], t['source_plan_scope'], t['source_plan_id'])
-                              for t in self.transfers}
+        transfer_keys = [(t['reason'], t['source_plan_scope'], t['source_plan_id'])
+                         for t in self.transfers]
+        if len(transfer_keys) != len(set(transfer_keys)):
+            raise TransferError('结转流水存在重复记录: %r' % (transfer_keys,))
+        self.transfer_keys = set(transfer_keys)
         self.step_seq = len(self.logs) + 1
         self.admit_order = len(self.admissions) + 1
 
@@ -183,6 +191,19 @@ def _check_batch_transition(prev_state, target_batch):
                          '续跑只能执行已完成批次的下一批（禁止跳批与回退）')
 
 
+def _append_below_l_logs(sim, snapshot):
+    below_l = {l['candidate_id'] for l in sim.logs
+               if l.get('reason_code') == 'BELOW_L'}
+    for c in snapshot['candidates']:
+        if c['total_score'] < sim.line_min and c['id'] not in below_l:
+            sim.logs.append({
+                'step_seq': sim.next_step(), 'batch': 0, 'band_idx': None,
+                'vol_seq': None, 'school_id': None, 'junior_id': c['junior_id'],
+                'candidate_id': c['id'], 'action': 'SKIP', 'reason_code': 'BELOW_L',
+                'remain_before': 0, 'remain_after': 0,
+            })
+
+
 def run_batches(snapshot, raw_rule_params=None, target_batch=4, prev_state=None):
     """执行投档：prev_state 为空时从第一批开始；否则从已完成批次的下一批续跑。
 
@@ -222,19 +243,8 @@ def run_batches(snapshot, raw_rule_params=None, target_batch=4, prev_state=None)
         else:
             run_batch234(sim, batch)
         sim.completed_batch = batch
-
-    # 低于 L 的考生统一补记 BELOW_L（batch 0 标记）
-    if target_batch >= 1:
-        below_l = {l['candidate_id'] for l in sim.logs
-                   if l.get('reason_code') == 'BELOW_L'}
-        for c in snapshot['candidates']:
-            if c['total_score'] < sim.line_min and c['id'] not in below_l:
-                sim.logs.append({
-                    'step_seq': sim.next_step(), 'batch': 0, 'band_idx': None,
-                    'vol_seq': None, 'school_id': None, 'junior_id': c['junior_id'],
-                    'candidate_id': c['id'], 'action': 'SKIP', 'reason_code': 'BELOW_L',
-                    'remain_before': 0, 'remain_after': 0,
-                })
+        if batch == 1:
+            _append_below_l_logs(sim, snapshot)
 
     invariants = check_invariants(sim)
     return {

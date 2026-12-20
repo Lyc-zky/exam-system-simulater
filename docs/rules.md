@@ -71,12 +71,12 @@
 | R31 | 第一批结转 | 第一批结束后，未完成名额转入本校第三批统招；源计划 `transferred_out` 记金额、`remain=0` | `rollover.rollover_batch1`；T07 |
 | R32 | 第二批结转 | 第二批结束后，按高中汇总各初中名额池剩余，转入本校第三批统招；目标计划累加 `transferred_in` 与 `remain` | `rollover.rollover_batch2`；T08 |
 | R33 | 只转第三批 | 第一、二批只转本校第三批；第三、四批余缺不互转，最终保留为未完成计划 | `rollover.py`；T01/T08 |
-| R34 | 只结转一次 | 源计划 `transferred_out != 0` 或同 `(reason, source_plan_scope, source_plan_id)` 已有流水时抛 `TransferError`；禁止重复结转 | `rollover._assert_transfer_allowed`；`test_rollover_duplicate_guard` |
+| R34 | 只结转一次 | 源计划 `transferred_out != 0` 或同 `(reason, source_plan_scope, source_plan_id)` 已有流水时抛 `TransferError`；恢复父状态时若流水条数不等于唯一键数同样拒绝 | `rollover._assert_transfer_allowed`、`runner.Sim.__init__`；`test_rollover_duplicate_guard`、`test_resume_rejects_duplicate_transfer_logs` |
 | R35 | 结转流水 | 每笔记录来源、去向、批次、学校、初中（若有）、金额与原因 | `runner.Sim.transfers`；T07/T08 |
 | R36 | 未分配名额回补 | 第二批池初始名额减去已分配名额的差额，在初始化时回补本校第三批统招一次，记 `INIT_ADJUST` | `rollover.apply_init_adjust`；T06 |
 | R37 | 有效名额 | `effective = initial + transferred_in`，录取数不得超过有效名额 | `runner._initial_plan_states`、`rollover._transfer`；不变量② |
 | R38 | 计划守恒 | 每条计划状态及学校汇总满足 `initial + transferred_in − transferred_out == admitted + remain` | `invariants.check_invariants`；不变量④ |
-| R39 | 目标计划同步 | 结转或回补时同时更新目标计划的 `transferred_in`、`effective`、`remain`，保证余额可见 | `rollover.py`；T07/T08 |
+| R39 | 目标计划同步 | 批后结转更新目标计划的 `transferred_in`、`effective`、`remain`；初始化回补 `INIT_ADJUST` 增加目标 `initial`，同时更新 `effective`、`remain` | `rollover.py`；T07/T08 |
 
 ### 2.4 校验、日志与统计（R40–R49）
 
@@ -89,8 +89,8 @@
 | R44 | 最低录取分 | 该计划已录取考生总分的最小值；无人录取返回字符串「无」，不得用 0 代替 | `stats._scope_stats`；T01/T14 |
 | R45 | 末位考生 | 按实际录取顺序（`admit_order` 最大）最后录取的考生，报告总分、志愿序号、同分序号；与最低录取分分别计算 | `stats.py`；T01/T14（H1 711 vs 718；PLAN#6 632 vs 671） |
 | R46 | 统计范围 | 学校总体统计与分批、分类计划统计分开；计划维度按 `(plan_scope, ref_plan_id)` 区分统招计划与名额分配子计划 | `stats.py`；T14 |
-| R47 | 可重复运行 | 同一快照、同一参数两次 FULL 的录取、结转、计划状态、日志完全一致；逐批 1→4 与 FULL 一致 | `test_repeatable_runs`、T12 |
-| R48 | 快照一致性 | 引擎对规范化快照计算 SHA-256 `data_version`；续跑时与父状态不一致抛 `DATA_VERSION_MISMATCH` | `runner.compute_data_version`；`test_engine_guards.py` |
+| R47 | 可重复运行 | 同一快照、同一参数两次 FULL 的录取、结转、计划状态、日志完全一致；逐批 1→4 与 FULL 的录取、结转、计划状态、日志完全一致（`BELOW_L` 统一在第一批结束后补记，避免记录时机差） | `test_repeatable_runs`、`test_below_l_log_order_matches_full_and_batches`、T12 |
+| R48 | 快照一致性 | 引擎独立计算业务数据规范化摘要（忽略输入自带的 `data_version` 字段）；续跑时与父状态不一致抛 `DATA_VERSION_MISMATCH`，不能通过保留旧版本号绕过 | `runner.compute_data_version`；`test_engine_guards.py` |
 | R49 | 性能实现 | 先按「梯度档、志愿序、计划池」分桶并排序，再按三重循环顺序处理；不改变投档顺序与日志语义 | `batch234.py` 索引实现；16 人与 2000 人新旧实现输出逐字节一致（成员 1 本地核对） |
 
 ## 3. 关键伪代码
@@ -253,10 +253,10 @@ function check_invariants(sim):
 在仓库根目录执行：
 
 ```bash
-python -m pytest backend/tests -q
+python -X utf8 -m pytest backend/tests -q
 ```
 
-当前分支验证结果：**106 passed**，包括 T01–T14 黄金用例、五条不变量、边界分数、
+当前分支验证结果：**111 passed**，包括 T01–T14 黄金用例、五条不变量、边界分数、
 名额隔离、结转幂等、400/405 人计划切分、滑档 A/B 对照、参数校验与续跑快照一致性。
 
 关键验证点：

@@ -36,11 +36,13 @@
 - `runner.resolve_rule_params`：非法非整数参数（如 `line_min='abc'`、`None`、`True`）
   统一抛 `ValidationError`，错误码为 `INVALID_L` / `INVALID_G1` / `INVALID_DELTA` /
   `INVALID_OP` / `INVALID_MODE`，不再泄漏原生 `ValueError`。
-- `runner.compute_data_version`：对规范化快照计算 SHA-256；续跑时与父状态比较，
-  不一致抛 `DATA_VERSION_MISMATCH`，防止复用父状态时混入修改后的输入数据。
+- `runner.compute_data_version`：独立计算业务数据规范化摘要（忽略调用方自带的 `data_version` 字段）；
+  续跑时与父状态比较，不一致抛 `DATA_VERSION_MISMATCH`，保留旧版本号改成绩/志愿同样被拦截。
+- 恢复父状态时校验结转流水条数与唯一键数，重复流水抛 `TransferError`，保留后续 O(1) 索引查重。
 - 保留续跑批次守卫：首次只能第 1 批或 FULL；续跑只能 `completed_batch+1`；
   改规则参数抛 `RULES_CHANGED`。
-- 新增 `backend/tests/test_engine_guards.py`（11 项）覆盖参数校验与快照一致性。
+- `BELOW_L` 统一在第一批结束后补记，使 FULL 与逐批 1→4 的日志顺序一致。
+- 新增 `backend/tests/test_engine_guards.py`（16 项）覆盖参数校验、快照篡改、重复流水与日志时机。
 
 ### 5. 大规模内存查找优化
 
@@ -57,7 +59,7 @@
 
 - 通过 T01–T14 全部黄金用例；通过五条系统不变量、名额隔离、结转幂等、续跑/批次校验、
   两个滑档 A/B 案例与后端 API 集成测试。
-- 当前分支：`python -m pytest backend/tests -q` → **106 passed**。
+- 当前分支：`python -X utf8 -m pytest backend/tests -q` → **111 passed**。
 
 ## 二、产出文件
 
@@ -73,7 +75,7 @@
 | `backend/app/engine/runner.py` | 运行入口、参数校验、`data_version`、续跑守卫 |
 | `backend/app/engine/bands.py` | 梯度带与自动 G1 |
 | `backend/tests/test_plan_split.py` | 计划切分测试（19 项） |
-| `backend/tests/test_engine_guards.py` | 参数与续跑快照测试（11 项） |
+| `backend/tests/test_engine_guards.py` | 参数、快照摘要、重复流水与日志时机测试（16 项） |
 | `backend/tests/golden/T14.json` | 补 PLAN#6 统计口径断言 |
 
 ## 三、自评
@@ -81,4 +83,4 @@
 - 规则先文档化再对照黄金用例：`docs/rules.md` 的每条规则都能在代码与测试中找到落点。
 - 修正入口参数异常与续跑快照一致性，使“已完成运行的输入不得静默修改”在引擎层有硬拦截。
 - 索引重构保持输出完全一致，并用新旧实现对比验证，而不是只看结果数量。
-- 不足：15 万考生规模尚未纳入默认 CI；`data_io` 生成器与导入校验由成员 4 继续接入。
+- 不足：15 万考生规模尚待验证；`data_io` 生成器与导入校验由成员 4 继续接入。
