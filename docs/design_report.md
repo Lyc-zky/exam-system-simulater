@@ -134,13 +134,13 @@ docs/       设计、推演、对照、部署、演示文档
 - 结转：批末先 BATCH1 后 BATCH2，目标为本校 batch=3 的 PLAN 状态；初始化对「第二批总额 − 已分配」执行 INIT_ADJUST；`transferred_out` 非 0 或同源同因重复时 `_assert_transfer_allowed` 报错，流水键集合保证 O(1) 防重；恢复父状态时若流水条数不等于唯一键数抛 `TransferError`。
 - 五条不变量：`unique_admission`、`no_over_capacity`、`valid_admission`、`plan_conservation`、`stats_consistent`（admitted 合计 == 明细条数；remain 合计 == effective − out − admitted；未录取人数 == 考生数 − 录取数）。
 - 续跑校验：全新 BATCH 只能从第 1 批开始（或 FULL 一次跑完）；续跑只能执行 `completed_batch + 1`；越界/跳批/回退/对已完成运行续跑 → `ValidationError(INVALID_BATCH)`；续跑改规则参数 → `ValidationError(RULES_CHANGED)`；引擎独立计算业务数据摘要（忽略输入自带的 `data_version` 字段），与父状态不一致 → `DATA_VERSION_MISMATCH`；非法规则参数统一转 `ValidationError`。
-- 日志与统计：ADMIT/SKIP 全量记录批次、档位、志愿、计划、余额；低于 L 的 `BELOW_L` 统一在第一批结束后补记，使 FULL 与逐批运行日志顺序一致；最低录取分与末位考生分别按 `min(score)` 与 `max(admit_order)` 计算，无人录取返回「无」。
+- 日志与统计：ADMIT/SKIP 全量记录批次、档位、志愿、计划、余额；低于 L 的 `BELOW_L` 统一在第一批结束后补记，使 FULL 与逐批运行日志顺序一致；最低录取分与末位考生分别按 `min(score)` 与 `max(admit_order)` 计算，无人录取返回 null（展示为「无」）。
 
 ### 4.4 数据模型与接口设计（成员 2）
 
 - 11 张表：`school` / `candidate` / `plan` / `quota_allocation` / `qualification` / `volunteer` / `run` / `run_plan_state` / `admission` / `admission_log` / `transfer_log`。
 - 接口：`POST /api/runs/validate`（运行前体检）、`POST /api/runs`（FULL / BATCH，`parent_run_id`）、四维查询（考生轨迹/计划/高中/初中）、`POST /api/cases/compare`（滑档 A/B）、数据模板/导入/生成/导出。
-- 统计口径：分列最低录取分与末位考生（总分/志愿号/同分序号），无人录取返回「无」。
+- 统计口径：分列最低录取分与末位考生（总分/志愿号/同分序号），无人录取返回 null（展示为「无」）。
 
 ## 五、模块展示说明
 
