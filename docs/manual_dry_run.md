@@ -195,7 +195,7 @@ plan6：有效 2，录取 2（黄涛、刘晴），remain 0。**第三批无结�
 
 ## 7. 与实现核对
 
-- 实现：`backend/app/engine/`（Python，移植自 `frontend/src/api/mock.js` 现行规则）。
-- 核对命令：`python -m pytest backend/tests -q`。
-- 结果：**60 项测试全部通过**（37 项黄金用例 + 19 项不变量/边界/AB + 4 项滑档 A/B）。
+- 实现：`backend/app/engine/`（Python；成员 1 复核接管，规则说明见 `docs/rules.md`）。
+- 核对命令：`python -X utf8 -m pytest backend/tests -q`。
+- 结果：**111 项测试全部通过**（含 T01–T14 黄金用例、五条不变量、滑档 A/B、计划切分、参数/续跑守卫与 API 集成；成员 3 交付时核对的 60 项核心用例仍全部通过）。
 - 推演期间引擎与手算曾无一不一致；T11 第一轮 0 命中系测试代码未调用 `reject_issues`，修正调用后 10/10 命中。

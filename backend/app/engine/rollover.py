@@ -19,11 +19,10 @@ def _assert_transfer_allowed(sim, ps, amount, reason):
     if ps['transferred_out'] != 0:
         raise TransferError('源计划已结转（transferred_out=%s），禁止重复结转'
                             % ps['transferred_out'])
-    for t in sim.transfers:
-        if (t['source_plan_scope'] == ps['plan_scope']
-                and t['source_plan_id'] == ps['ref_plan_id'] and t['reason'] == reason):
-            raise TransferError('已有同源同因结转记录: %s source=%s'
-                                % (reason, ps['ref_plan_id']))
+    key = (reason, ps['plan_scope'], ps['ref_plan_id'])
+    if key in sim.transfer_keys:
+        raise TransferError('已有同源同因结转记录: %s source=%s'
+                            % (reason, ps['ref_plan_id']))
 
 
 def assert_transfer_uniqueness(sim):
@@ -51,7 +50,7 @@ def _transfer(sim, ps, target, amount, reason):
         'amount': amount,
         'reason': reason,
     })
-    assert_transfer_uniqueness(sim)
+    sim.transfer_keys.add((reason, ps['plan_scope'], ps['ref_plan_id']))
 
 
 def apply_init_adjust(sim):
@@ -66,8 +65,8 @@ def apply_init_adjust(sim):
                        if p['batch'] == 3 and p['school_id'] == pool['school_id']), None)
         if target is None:
             continue
-        if any(t['reason'] == 'INIT_ADJUST' and t['source_plan_id'] == pool['id']
-               for t in sim.transfers):
+        key = ('INIT_ADJUST', 'PLAN', pool['id'])
+        if key in sim.transfer_keys:
             raise TransferError('INIT_ADJUST 重复: plan %s' % pool['id'])
         target['initial'] += amount
         target['effective'] += amount
@@ -83,7 +82,7 @@ def apply_init_adjust(sim):
             'amount': amount,
             'reason': 'INIT_ADJUST',
         })
-        assert_transfer_uniqueness(sim)
+        sim.transfer_keys.add(key)
 
 
 def rollover_batch1(sim):

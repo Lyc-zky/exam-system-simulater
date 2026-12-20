@@ -1,6 +1,6 @@
 {
   "id": "T14",
-  "title": "统计口径：H1 最低录取分 711（张敏）≠ 末位考生 718（高远，志愿号1，同分序号1）；无人录取的计划返回「无」",
+  "title": "统计口径：H1 最低录取分 711（张敏）≠ 末位考生 718（高远，志愿号1，同分序号1）；PLAN#6 最低 632（刘晴）≠ 末位 671（黄涛，志愿号2）；无人录取的计划返回「无」",
   "level": "L1",
   "module": "统计口径",
   "rule_params": null,
@@ -46,6 +46,19 @@
           "candidate_id": 3,
           "total_score": 718,
           "vol_seq": 1,
+          "tie_seq": 1
+        }
+      },
+      {
+        "scope": "plan",
+        "plan_scope": "PLAN",
+        "ref_plan_id": 6,
+        "admitted": 2,
+        "lowest_admitted_score": 632,
+        "last_admitted": {
+          "candidate_id": 11,
+          "total_score": 671,
+          "vol_seq": 2,
           "tie_seq": 1
         }
       }

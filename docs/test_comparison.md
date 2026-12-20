@@ -1,19 +1,19 @@
 # 预期与实际对照表
 
-> 测试对象：`backend/app/engine`（Python 投档引擎，规则移植自 `frontend/src/api/mock.js`）
+> 测试对象：`backend/app/engine`（Python 投档引擎；成员 1 复核接管，规则见 `docs/rules.md`）
 > 期望来源：`docs/manual_dry_run.md` 的人工推演 + `backend/tests/golden/T01~T14.json`（golden-frozen）
-> 实际来源：`python -m pytest backend/tests -v` 的真实运行结果
+> 实际来源：`python -X utf8 -m pytest backend/tests -v` 的真实运行结果
 
 ## 1. 总体结果
 
 | 项目 | 数值 |
 |---|---|
-| 测试文件 | 3 个（test_engine_golden.py / test_invariants.py / test_cases_ab.py） |
-| 用例总数 | **60**（golden 37 + invariants 19 + cases_ab 4） |
-| 通过 | **60** |
+| 测试文件 | 后端 `tests/` 全部（核心引擎 3 个 + 计划切分/续跑守卫 + API/迁移/快照） |
+| 用例总数 | **111**（核心引擎 60 + 计划切分 19 + 参数/续跑守卫 16 + API/迁移/快照 16） |
+| 通过 | **111** |
 | 失败 | 0 |
-| 运行命令 | `python -m pytest backend/tests -q` |
-| 运行结果 | `60 passed` |
+| 运行命令 | `python -X utf8 -m pytest backend/tests -q` |
+| 运行结果 | `111 passed` |
 | 前端 | `frontend/tests/admission.test.js` 12 项 |
 
 ## 2. 14 个黄金场景：预期 vs 实际
@@ -31,9 +31,9 @@
 | T09 | 空志愿/待定 | 17 号 NO_VOLUNTEER；周悦 PENDING；赵阳 BELOW_L | 一致 | ✅ 一致 |
 | T10 | 志愿序 | 乙(730) 录 HX 第1志愿；甲(720) 第1志愿 HX QUOTA_FULL 后第2志愿 HY 录 | 一致（甲 vol_seq=2） | ✅ 一致 |
 | T11 | 异常拦截 | 10 条脏数据各命中对应错误码 | 10/10 命中（见下表） | ✅ 一致 |
-| T12 | 可重复运行 | 两次 FULL 一致；逐批 == FULL | admissions/transfers/plan_states/logs 全部一致 | ✅ 一致 |
+| T12 | 可重复运行 | 两次 FULL 一致；逐批 == FULL | admissions/transfers/plan_states/logs 全部一致；移除 16 号第1批志愿后 BELOW_L 在 FULL/逐批均排在第 2 条 | ✅ 一致 |
 | T13 | 跨梯度多志愿优先 | 甲 720 第 1~6 志愿、乙 690 第 1 志愿都为 S6；甲在梯度带1 的第 6 志愿先录，乙在梯度带2 第 1 志愿 QUOTA_FULL | 甲 ADMIT band1 vol_seq=6，乙 SKIP QUOTA_FULL band2 vol_seq=1 | ✅ 一致 |
-| T14 | 统计口径 | H1 最低录取分 711（张敏）≠ 末位考生 718（高远，vol_seq 1，tie_seq 1）；QUOTA_ALLOC q4 无录取 → 最低录取分「无」、末位考生 null | 一致 | ✅ 一致 |
+| T14 | 统计口径 | H1 最低录取分 711（张敏）≠ 末位考生 718（高远，vol_seq 1，tie_seq 1）；PLAN#6 最低 632（刘晴）≠ 末位 671（黄涛，vol_seq 2）；QUOTA_ALLOC q4 无录取 → 最低录取分「无」、末位考生 null | 一致 | ✅ 一致 |
 
 ## 3. T11 脏数据异常拦截明细（10/10）
 
@@ -68,6 +68,9 @@
 | 统计口径 | 无人录取 → 「无」、末位考生 None；最低录取分 711 ≠ 末位考生 718（总分/vol_seq/tie_seq） | 一致 | ✅ |
 | validation issue 定位 | INVALID_SCORE → row=1, entity=candidates, id=1；VOLUNTEER_GAP → row=最后一条, id=99 | 一致 | ✅ |
 | 防重结转 | 已结转源计划（transferred_out=1）再次 `_assert_transfer_allowed` → TransferError；整轮结转流水无重复 | 一致 | ✅ |
+| 续跑快照摘要 | 保留旧 `data_version` 但改成绩/志愿 → `DATA_VERSION_MISMATCH`；原快照可正常续跑 | 一致（两种篡改均拦截） | ✅ |
+| 恢复父状态重复流水 | 父状态 `transfers` 追加重复记录 → `TransferError`；正常四批仍只有 2 条流水 | 一致 | ✅ |
+| BELOW_L 记录时机 | 移除 16 号第1批志愿后，FULL 与逐批的日志、录取、计划状态、结转完全一致 | 一致 | ✅ |
 | 案例一 A（原志愿）| 林乙(710) 滑档 QUOTA_FULL；陈甲(690) 录 H2 | 一致 | ✅ |
 | 案例一 B（改志愿）| 林乙录 H2 第1志愿；陈甲未录；其余人不变 | 一致 | ✅ |
 | 案例二 A（原志愿）| 周悦(715) 全部批次未录，QUOTA_FULL | 一致 | ✅ |
