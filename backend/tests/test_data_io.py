@@ -334,3 +334,108 @@ def test_generate_large_seat_ratio_and_junior_coverage() -> None:
     assert len({a["junior_id"] for a in large.quota_allocations}) == 500
     assert len(large.candidates[0]["exam_no"]) == 10
     assert len(large.candidates[-1]["exam_no"]) == 10
+
+
+# ---- 群聊 Issue（成员 4）三项修复的回归测试 ----
+
+def test_generate_is_year_scoped_and_preserves_other_years(db_session) -> None:
+    """生成新年度数据不得清空其他年度，学校全局表不得重复插入。"""
+    from sqlalchemy import func, select
+
+    from app.data_io.service import persist_generated
+    from app.models import Candidate, Plan, School
+
+    persist_generated(db_session, generate("small", 2025, 2026))
+    before = set(db_session.scalars(select(Candidate.id).where(Candidate.year == 2025)).all())
+    school_ids = set(db_session.scalars(select(School.id)).all())
+    assert len(before) == 16
+
+    persist_generated(db_session, generate("small", 2026, 2026))
+    after = set(db_session.scalars(select(Candidate.id).where(Candidate.year == 2025)).all())
+    assert after == before, "2025 年度考生被跨年度清库"
+    assert db_session.scalar(
+        select(func.count()).select_from(Candidate).where(Candidate.year == 2026)
+    ) == 16
+    assert set(db_session.scalars(select(School.id)).all()) == school_ids, "学校全局表被清空/重复插入"
+    for year in (2025, 2026):
+        assert db_session.scalar(
+            select(func.count()).select_from(Plan).where(Plan.year == year)
+        ) == 7
+
+
+def test_generate_for_new_year_allowed_when_other_year_has_run(client: TestClient) -> None:
+    """仅当目标年度已有运行时才拒绝覆盖，其他年度的运行不应阻塞。"""
+    assert client.post(
+        "/api/data/generate", json={"scale": "small", "year": 2025, "seed": 2026}
+    ).status_code == 200
+    assert client.post("/api/runs", json={"mode": "FULL", "target_batch": 4, "year": 2025}).status_code == 201
+    assert client.post(
+        "/api/data/generate", json={"scale": "small", "year": 2026, "seed": 2026}
+    ).status_code == 200
+
+
+def test_export_uses_snapshot_not_live_base_tables(client: TestClient, db_session) -> None:
+    """导出必须取运行快照，后续修改基础数据不得污染历史导出。"""
+    from sqlalchemy import select, update
+
+    from app.models import School
+
+    assert client.post(
+        "/api/data/generate", json={"scale": "small", "seed": 2026}
+    ).status_code == 200
+    run = client.post("/api/runs", json={"mode": "FULL", "target_batch": 4})
+    assert run.status_code == 201
+    run_id = run.json()["id"]
+
+    original = db_session.scalar(select(School.name).where(School.code == "H4"))
+    before = client.get(f"/api/export/{run_id}", params={"format": "csv"}).text
+    assert original in before
+
+    db_session.execute(update(School).where(School.code == "H4").values(name="污染后的高中名称"))
+    db_session.commit()
+
+    after = client.get(f"/api/export/{run_id}", params={"format": "csv"}).text
+    assert "污染后的高中名称" not in after, "历史导出被当前基础数据污染"
+    assert original in after
+
+
+def test_inversion_uses_snapshot_not_live_base_tables(client: TestClient, db_session) -> None:
+    """倒挂分析同样按快照取学校/计划，不受基础数据修改影响。"""
+    from sqlalchemy import select, update
+
+    from app.models import School
+
+    assert client.post(
+        "/api/data/generate", json={"scale": "small", "seed": 2026}
+    ).status_code == 200
+    run = client.post("/api/runs", json={"mode": "FULL", "target_batch": 4})
+    assert run.status_code == 201
+    run_id = run.json()["id"]
+
+    original = db_session.scalar(select(School.name).where(School.code == "H4"))
+    db_session.execute(update(School).where(School.code == "H4").values(name="污染后的高中名称"))
+    db_session.commit()
+
+    body = client.get(f"/api/data/inversion/{run_id}").json()
+    assert body["inverted_count"] >= 1
+    assert all(item["school_name"] != "污染后的高中名称" for item in body["items"])
+    assert any(item["school_name"] == original for item in body["items"])
+
+
+def test_export_summary_is_complete(client: TestClient) -> None:
+    """导出的统计汇总须与 /api/stats 同口径，覆盖概览、分批次、分数分布与高中汇总。"""
+    assert client.post(
+        "/api/data/generate", json={"scale": "small", "seed": 2026}
+    ).status_code == 200
+    run = client.post("/api/runs", json={"mode": "FULL", "target_batch": 4})
+    assert run.status_code == 201
+    run_id = run.json()["id"]
+
+    stats = client.get(f"/api/stats/{run_id}").json()
+    text = client.get(f"/api/export/{run_id}", params={"format": "csv"}).text
+    for label in ("考生总数", "录取人数", "录取率", "初始名额总数", "计划完成率",
+                  "【分批次】", "【分数分布】", "【高中汇总】", "校验状态"):
+        assert label in text, f"统计汇总缺少 {label}"
+    assert str(stats["overview"]["total_candidates"]) in text
+    assert "第1批" in text and "第4批" in text
+
