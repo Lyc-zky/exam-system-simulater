@@ -26,3 +26,9 @@
 - 全量回归：`python -X utf8 -m pytest -q` → **146 passed, 5 deselected**（含本次 5 项修复回归）。
 - 压测：`python -X utf8 -m pytest tests/test_scale_perf.py -m perf -q -s` → **4 passed**（`evidence/perf-output.md`）。
 - 依赖：在 `backend/requirements.txt` 与 `backend/pyproject.toml` 同步添加 `python-multipart>=0.0.9`、`openpyxl>=3.1,<4.0`。
+- 关闭 Mock 全链路核对：真实 `uvicorn` 进程依次打通模板 → 生成 → 运行 → 导出 → 倒挂 → 脏数据 422；前端 `VITE_USE_MOCK=false` 构建后默认走真实 `/api`，Vite 代理 `/api/health` 与模板下载均为 200，详见 `evidence/data_io-live-smoke.md`。
+
+## 四、报告体会与线下材料
+
+- 个人体会已写入 `docs/design_report.md` §6.2（公开仓库脱敏版），`docs/design_report.docx` 同步更新，原「团队体会」顺延为 §6.3。
+- 真实姓名、学号、专业年级与线下版个人体会只放线下提交包，不进入公开仓库（`docs/design_report.md` 与本文均已脱敏）。
