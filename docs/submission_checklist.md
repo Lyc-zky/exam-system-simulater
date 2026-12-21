@@ -29,7 +29,7 @@
 - 命令：`python -m pytest -q`（在 `backend` 目录，Windows 默认编码）
 - 实际结果：**126 passed, 4 deselected**（另有 `-m perf` 4 项单独通过）
 - 明细：核心引擎 `test_engine_golden.py` 37 项 + `test_invariants.py` 19 项 + `test_cases_ab.py` 4 项；`test_plan_split.py` 19 项、`test_engine_guards.py` 16 项；`test_data_io.py` 12 项、`test_issue16.py` 3 项及 API/迁移/快照/CRUD 集成测试
-- 前端：21 项（node:test）——adapter.test.js 7 + admission.test.js 13 + workspace.test.js 1；`npm run build` 0 报错
+- 前端：29 项（node:test）——adapter.test.js 7 + admission.test.js 13 + workspace.test.js 1 + dataManagement.test.js 8，`npm run build` 0 报错
 - 依赖：Python 3.11+、pytest（`backend/requirements-dev.txt`）
 
 ## 4. 尚待其他成员 / 统稿阶段

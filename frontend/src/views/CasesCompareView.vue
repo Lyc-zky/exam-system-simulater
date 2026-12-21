@@ -8,6 +8,7 @@
           class="run-select"
           :model-value="selectedRunId"
           aria-label="选择原始模拟"
+          filterable
           placeholder="选择原始模拟"
           :disabled="initializing || comparing"
           @change="id => navigate(id)"
@@ -483,7 +484,8 @@ async function initPage() {
       if (query.candidate !== undefined || query.preset !== undefined) throw new Error('找不到原始模拟，请重新选择。')
       return
     }
-    const run = appStore.runs.find(r => r.id === runId)
+    const run = await appStore.findRun(runId)
+    if (version !== pageVersion) return
     if (run?.status !== 'SUCCESS' || run.mode !== 'FULL') throw new Error('请选择成功的完整四批模拟作为对照基准。')
     selectedRunId.value = runId
     appStore.setActiveRun(runId)

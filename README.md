@@ -72,7 +72,7 @@ docker compose up --build -d
 
 ## 测试与压测
 
-前端（`21` 项通过，Vite 生产构建通过）：
+前端（`29` 项通过，Vite 生产构建通过）：
 
 ```sh
 npm --prefix frontend test

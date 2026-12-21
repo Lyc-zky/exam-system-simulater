@@ -187,8 +187,8 @@ docs/       设计、推演、对照、部署、演示文档
 - **小数据集**：`backend/tests/golden/small_dataset.json`：2 初中（J1/J2）、4 高中（H1 三批全流程、H2 三批纯统招、H3 四批统招、H4 三批无自招）、16 考生、7 计划、4 条名额分配、3 条资格、20 条志愿。
 - **黄金场景 T01–T14**：T01 基准全流程；T02 梯度边界；T03 控制线边界；T04 同分序号；T05 第一批自招（含 NO_QUALIFICATION / RANK_INSUFFICIENT）；T06 名额隔离 + INIT_ADJUST；T07/T08 第一批/第二批余额结转；T09 空志愿与待定；T10 志愿序；T11 异常拦截（10 条脏数据）；T12 可重复运行；T13 跨梯度多志愿优先；T14 统计口径。
 - **自动化回归**：`test_engine_golden.py` 37 项；`test_invariants.py` 19 项（5 条不变量、边界分数 =L/L-1/=G1/G1-1、名额隔离、幂等结转、可重复运行、规则变体、400 人比例切分 40/200/160、续跑/批次校验、统计口径、issue 定位、防重结转）；`test_cases_ab.py` 4 项（两个高分滑档 A/B 案例）；`test_plan_split.py` 19 项（400/405 比例切分、非整除 floor、第四批不切）；`test_engine_guards.py` 16 项（非法参数统一 ValidationError、独立 `data_version` 摘要、恢复父状态重复流水、BELOW_L 日志时机一致）；其余为 API/迁移/快照/CRUD 集成测试。
-- **前端测试**：21 项（node:test）——`adapter.test.js` 7 + `admission.test.js` 13 + `workspace.test.js` 1。
-- **结果**：Windows 默认编码执行 `python -m pytest backend/tests -q` → **126 passed, 4 deselected**（另有 `-m perf` 4 项单独通过）；前端 `npm test` → **21 passed**，`npm run build` 0 报错。不变量在 6 组规则变体下恒成立；最低录取分 711 ≠ 末位考生 718（H1）、最低 632 ≠ 末位 671（PLAN#6）的统计口径由 T14 断言。
+- **前端测试**：29 项（node:test）——`adapter.test.js` 7 + `admission.test.js` 13 + `workspace.test.js` 1 + `dataManagement.test.js` 8。
+- **结果**：Windows 默认编码执行 `python -m pytest backend/tests -q` → **126 passed, 4 deselected**（另有 `-m perf` 4 项单独通过）；前端 `npm test` → **29 passed**，`npm run build` 0 报错。不变量在 6 组规则变体下恒成立；最低录取分 711 ≠ 末位考生 718（H1）、最低 632 ≠ 末位 671（PLAN#6）的统计口径由 T14 断言。
 
 ### 5.3 部署与运行
 
